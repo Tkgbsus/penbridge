@@ -178,7 +178,7 @@ func (ss *session) serve(device, token string) {
 	if ss.loopback {
 		via = "USB (adb)"
 	}
-	s.log.Printf("Tablet collegato: %s via %s (%s)", device, via, ss.ip)
+	s.log.Printf("Tablet collegato: %q via %s (%s)", device, via, ss.ip)
 	if caps := s.inj.Caps(); !caps.Pen {
 		ss.send(protocol.MsgInfo, protocol.Info{Level: "warn", Text: "Pressione non disponibile su questo PC: " + s.inj.Name()})
 	}
@@ -191,7 +191,7 @@ func (ss *session) serve(device, token string) {
 	ss.readLoop()
 	close(done)
 
-	s.log.Printf("Tablet scollegato: %s", device)
+	s.log.Printf("Tablet scollegato: %q", device)
 	if s.OnStatus != nil {
 		s.OnStatus(false, device)
 	}

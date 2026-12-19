@@ -62,6 +62,8 @@ func TestParseRejectsGarbage(t *testing.T) {
 		MarshalPen(1, 1, nil),
 		append(MarshalTouch(1, 1, nil), 0),
 		MarshalTouch(1, 1, make([]TouchPoint, MaxTouchPoints+1)),
+		MarshalTouch(1, 1, []TouchPoint{{ID: 2}, {ID: 2}}),
+		MarshalTouch(1, 1, []TouchPoint{{ID: MaxTouchPoints}}),
 		MarshalPen(1, 1, make([]PenSample, MaxPenSamples+1)),
 	} {
 		if _, _, _, err := ParseStream(b); err == nil {
@@ -79,8 +81,9 @@ func TestSeqNewer(t *testing.T) {
 func TestFrameBoundaries(t *testing.T) {
 	for _, size := range []uint32{0, MaxFrame + 1} {
 		hdr := binary.LittleEndian.AppendUint32(nil, size)
-		if _, _, err := ReadFrame(bytes.NewReader(append(hdr, MsgKey))); err == nil {
-			t.Fatalf("accepted frame length %d", size)
+		r := bytes.NewReader(append(hdr, MsgKey))
+		if _, _, err := ReadFrame(r); err == nil || r.Len() != 1 {
+			t.Fatalf("expected rejection before reading type for length %d", size)
 		}
 	}
 	if err := WriteFrame(io.Discard, MsgKey, make([]byte, MaxFrame)); err == nil {
