@@ -13,7 +13,11 @@ There are two parts:
 | **PenBridge** app | Android tablet | `PenBridge.apk` |
 | **PenBridge Server** | PC | `PenBridge-Server-windows-amd64.exe` (Windows 10 1809+ / 11), `PenBridge-Server-linux-amd64` |
 
-The server is a single executable: no drivers, no installation.
+The server is a single executable. On Linux it needs access to `/dev/uinput`.
+
+> **Use trusted devices and networks only.** The tablet can send keystrokes to your PC. The protocol sends the PIN, pairing token and input events in clear text. Check the IP address and port on your PC before pairing. Avoid public networks and keep the server off the public internet.
+>
+> **For USB with adb**, start the server with `-local-only`. It listens on `127.0.0.1` without opening ports on the LAN. Local connections, including those forwarded by adb, skip the PIN. Authorize only trusted devices. USB tethering uses the network and requires the default mode.
 
 > The app's interface and the server's messages are currently in Italian. App menu names below are given in Italian with an English translation.
 
@@ -49,14 +53,14 @@ What PenBridge combines:
 
 ### Smoothness: what it does differently
 
-1. **Unbuffered input events** (`requestUnbufferedDispatch`): Android normally batches pen events and delivers them once per frame. PenBridge asks to receive them as soon as the digitizer produces them, and sends them immediately. None of the open-source projects reviewed does this.
-2. **No lost samples**: the "historical" samples Android batches together are sent too.
+1. **Unbuffered input events** (`requestUnbufferedDispatch`): Android normally batches pen events and delivers them once per frame. PenBridge asks to receive them as soon as the digitizer produces them, and sends them immediately.
+2. **Historical samples** are included whenever Android batches pen events.
 3. **UDP over Wi-Fi**: every packet carries the complete pen state. If a packet is lost, the next one replaces it, without TCP stalls. Packets are marked DSCP EF, the low-latency "voice" queue of Wi-Fi.
 4. **Low-latency Wi-Fi** (`WIFI_MODE_FULL_LOW_LATENCY`): turns off Wi-Fi power saving, which otherwise causes 50-200 ms spikes.
 5. **USB via adb reverse**: lowest and steadiest latency. The server sets adb up by itself as soon as you plug in the cable.
 6. **120 Hz** requested from the Tab S7 display, a high-priority sending thread, and no network work on the UI thread.
-7. **On the PC**, all injections happen on a single dedicated thread, in order, at high priority.
-8. **No stuck pen**: if the connection drops, the PC lifts the pen and releases all keys within half a second.
+7. **On the PC**, all injections happen on a single dedicated thread, in order.
+8. **Automatic release** lifts the pen and fingers after about half a second without samples. The server releases held keys when it detects a disconnect. The TCP read timeout is 15 seconds.
 9. **Optional smoothing** (One Euro filter): off by default, because every filter adds delay.
 
 ---
@@ -66,8 +70,8 @@ What PenBridge combines:
 ### On the PC (Windows)
 
 1. Download `PenBridge-Server-windows-amd64.exe` (`windows-arm64` for PCs with an ARM processor).
-2. Double-click it. If SmartScreen shows a warning, choose *More info › Run anyway*: the executable is not signed.
-3. When Windows Firewall asks, allow access on **private networks**.
+2. The executable is unsigned. Verify its source before double-clicking it.
+3. For Wi-Fi and tethering, allow access on **trusted private networks** only.
 4. Keep the window open: it shows the IP address and the **PIN**.
 
 **To use the USB cable** (recommended, lowest latency):
@@ -112,9 +116,9 @@ For USB, install `adb` (package `android-tools-adb` or `android-tools`).
 
 1. Copy `PenBridge.apk` to the tablet and open it. Allow installing from unknown sources if asked.
 2. Open PenBridge:
-   - **Wi-Fi**: the PC appears in the list. Tap it and enter the PIN (first time only).
+   - **Wi-Fi**: the PC appears in the list. Check the IP address against the server window, then tap the PC and enter the PIN to pair.
    - **USB**: tap *Collega via USB* (Connect via USB).
-   - **USB tethering** (cable only, nothing to install): with the cable plugged in, turn on *Settings › Connections › Mobile Hotspot and Tethering › USB tethering*. The PC appears in the list, no adb needed. Windows usually treats this connection as a **public network**: if the PC does not appear, allow PenBridge on public networks too in the firewall (*Windows Security › Firewall & network protection › Allow an app through firewall*), or set that network as private.
+   - **USB tethering** (cable only, nothing to install): with the cable plugged in, turn on *Settings › Connections › Mobile Hotspot and Tethering › USB tethering*. The PC appears in the list, no adb needed. Windows usually treats this connection as a **public network**: if the PC does not appear, mark only your own tablet’s tethering network as private.
 
 ---
 
@@ -160,8 +164,8 @@ For USB, install `adb` (package `android-tools-adb` or `android-tools`).
 
 | Problem | Solution |
 |---|---|
-| The PC does not appear in the list | Is the server running? Same network? Windows Firewall: allow PenBridge on private networks (and public ones if you use USB tethering). Try the manual IP. Some networks (guest, corporate) block device-to-device traffic. |
-| The PIN is asked again | Normal if you change PC or used `-reset-pairing`. |
+| The PC does not appear in the list | Is the server running? Same network? Windows Firewall: allow PenBridge on private networks. Try the manual IP. Some networks (guest, corporate) block device-to-device traffic. |
+| The PIN is asked again | Pair again after upgrading from versions that stored tokens by name, if the IP address or port changes, or after using `-reset-pairing`. |
 | No pressure | Check the app's Windows Ink setting (table above) and that *Uscita sul PC* (PC output) is set to *Penna* (pen). |
 | Strokes stutter on Wi-Fi | Use 5 GHz or, better, USB. The *ping* in the top bar should stay below 10 ms. |
 | "UDP bloccato: passo a TCP" (UDP blocked: switching to TCP) | The firewall blocks UDP. It still works, but is a bit less smooth on Wi-Fi. Allow PenBridge in the firewall. |
@@ -173,7 +177,8 @@ Server options (`PenBridge-Server -h`):
 ```
 -port 47800          TCP/UDP port
 -name "Studio"       name shown on the tablet
--no-pin              no PIN (not recommended on shared networks)
+-local-only          local TCP for adb reverse, with UDP and discovery disabled
+-no-pin              allow control without a PIN (discouraged)
 -feedback default    Windows cursor: default | indirect | none
 -adb off             do not use adb
 -reset-pairing       forget paired tablets and generate a new PIN
@@ -186,7 +191,7 @@ Server options (`PenBridge-Server -h`):
 
 ## 6. Building from source
 
-**Server** (Go 1.24+):
+**Server** (Go 1.26+):
 
 ```bash
 cd server && go test ./... && GOOS=windows GOARCH=amd64 go build -ldflags="-s -w" -o PenBridge-Server.exe .

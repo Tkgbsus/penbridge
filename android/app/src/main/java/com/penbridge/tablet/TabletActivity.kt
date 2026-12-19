@@ -324,6 +324,10 @@ class TabletActivity : Activity(), Connection.Listener, PenSurface.Sink {
         this.state = state
         this.stateMsg = message
         when (state) {
+            Connection.State.DISCONNECTED -> {
+                surface.releaseAll()
+                panel?.releaseAll()
+            }
             Connection.State.NEED_PIN -> askPin(message)
             Connection.State.FAILED -> showFailure(message)
             Connection.State.CONNECTED -> {
@@ -412,7 +416,7 @@ class TabletActivity : Activity(), Connection.Listener, PenSurface.Sink {
         }
         dialog = AlertDialog.Builder(this)
             .setTitle("Associa questo tablet")
-            .setMessage("$message\nIl PIN è scritto nella finestra di PenBridge sul PC. Serve solo la prima volta.")
+            .setMessage("$message\nIl PIN è scritto nella finestra di PenBridge sul PC. Verifica che IP e porta corrispondano a $host:$port.")
             .setView(box)
             .setCancelable(false)
             .setPositiveButton("Collega") { _, _ -> connect(input.text.toString().trim()) }

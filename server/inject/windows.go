@@ -108,25 +108,28 @@ func (w *windowsInjector) Monitors() []protocol.Monitor {
 	return w.monitors
 }
 
+// Windows callback slots are never reclaimed by Go. Reuse one callback for
+// all connections and pass the result slice through EnumDisplayMonitors' LPARAM.
+var collectMonitor = windows.NewCallback(func(hmon, hdc, rect uintptr, mons *[]protocol.Monitor) uintptr {
+	var mi winMonitorInfoEx
+	mi.CbSize = uint32(unsafe.Sizeof(mi))
+	r, _, _ := procGetMonitorInfoW.Call(hmon, uintptr(unsafe.Pointer(&mi)))
+	if r != 0 {
+		*mons = append(*mons, protocol.Monitor{
+			Name:    windows.UTF16ToString(mi.SzDevice[:]),
+			X:       int(mi.RcMonitor.Left),
+			Y:       int(mi.RcMonitor.Top),
+			W:       int(mi.RcMonitor.Right - mi.RcMonitor.Left),
+			H:       int(mi.RcMonitor.Bottom - mi.RcMonitor.Top),
+			Primary: mi.DwFlags&monitorinfofPrimary != 0,
+		})
+	}
+	return 1
+})
+
 func (w *windowsInjector) refreshMonitors() {
 	var mons []protocol.Monitor
-	cb := windows.NewCallback(func(hmon, hdc, rect, lparam uintptr) uintptr {
-		var mi winMonitorInfoEx
-		mi.CbSize = uint32(unsafe.Sizeof(mi))
-		r, _, _ := procGetMonitorInfoW.Call(hmon, uintptr(unsafe.Pointer(&mi)))
-		if r != 0 {
-			mons = append(mons, protocol.Monitor{
-				Name:    windows.UTF16ToString(mi.SzDevice[:]),
-				X:       int(mi.RcMonitor.Left),
-				Y:       int(mi.RcMonitor.Top),
-				W:       int(mi.RcMonitor.Right - mi.RcMonitor.Left),
-				H:       int(mi.RcMonitor.Bottom - mi.RcMonitor.Top),
-				Primary: mi.DwFlags&monitorinfofPrimary != 0,
-			})
-		}
-		return 1
-	})
-	procEnumDisplayMonitors.Call(0, 0, cb, 0)
+	procEnumDisplayMonitors.Call(0, 0, collectMonitor, uintptr(unsafe.Pointer(&mons)))
 	// Primary monitor first: it is the default target on the tablet.
 	for i, m := range mons {
 		if m.Primary && i != 0 {

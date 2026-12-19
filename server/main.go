@@ -30,6 +30,7 @@ func main() {
 	setupConsole()
 	port := flag.Int("port", protocol.DefaultPort, "porta TCP/UDP")
 	name := flag.String("name", "", "nome del PC mostrato sul tablet (predefinito: nome host)")
+	localOnly := flag.Bool("local-only", false, "ascolta solo su 127.0.0.1 per adb reverse, senza UDP e ricerca in rete")
 	noPIN := flag.Bool("no-pin", false, "non chiedere il PIN di associazione (sconsigliato su reti condivise)")
 	dryRun := flag.Bool("dry-run", false, "non muovere nulla: stampa solo gli eventi ricevuti (test)")
 	feedback := flag.String("feedback", "default", "Windows: cursore/feedback della penna: default | indirect | none")
@@ -71,7 +72,8 @@ func main() {
 		}
 	}
 
-	srv := core.New(core.Config{Port: *port, Name: *name, RequirePIN: !*noPIN, Verbose: *verbose}, inj, store, logger)
+	monitors := inj.Monitors()
+	srv := core.New(core.Config{Port: *port, Name: *name, RequirePIN: !*noPIN, LocalOnly: *localOnly, Verbose: *verbose}, inj, store, logger)
 	if err := srv.Start(); err != nil {
 		fail("%v", err)
 	}
@@ -85,13 +87,15 @@ func main() {
 		host = *name
 	}
 	fmt.Printf(" Nome PC      : %s   (porta %d)\n", host, *port)
-	if ips := core.LocalAddresses(); len(ips) > 0 {
+	if *localOnly {
+		fmt.Println(" Solo locale  : 127.0.0.1 (adb reverse), accesso dalla rete disattivato")
+	} else if ips := core.LocalAddresses(); len(ips) > 0 {
 		fmt.Printf(" Indirizzo IP : %s\n", strings.Join(ips, ", "))
 	}
-	if !*noPIN {
+	if !*localOnly && !*noPIN {
 		fmt.Printf(" PIN          : %s   (richiesto solo la prima volta, via Wi-Fi)\n", store.CurrentPIN())
 	}
-	for i, m := range inj.Monitors() {
+	for i, m := range monitors {
 		p := ""
 		if m.Primary {
 			p = " (principale)"
@@ -106,6 +110,8 @@ func main() {
 		if adb != "" {
 			fmt.Printf(" USB          : adb trovato, collega il tablet col cavo (debug USB attivo)\n")
 			go srv.RunADBReverse(adb)
+		} else if *localOnly {
+			fmt.Println(" USB          : adb non trovato. Installa Android SDK Platform-Tools e riavvia il server.")
 		} else {
 			fmt.Printf(" USB          : adb non trovato (opzionale, vedi README). Wi-Fi e tethering USB funzionano comunque.\n")
 		}
