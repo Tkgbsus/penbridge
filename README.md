@@ -215,6 +215,17 @@ PenSurface  --campioni-->  coda  -->  thread invio  ==UDP/TCP==>  sessione --> t
 - macOS non è ancora supportato.
 - Funziona con i programmi che usano Windows Ink. I programmi che usano solo Wintab ricevono il mouse, senza pressione.
 
-## Licenza
+## Licenza, crediti e codice di terze parti
 
-BSD 3-Clause: vedi [LICENSE](LICENSE).
+PenBridge è distribuito con licenza BSD 3-Clause: vedi [LICENSE](LICENSE).
+
+- **Non contiene codice copiato da altri progetti.** Weylus, ZestPen e GfxTablet sono stati solo studiati come riferimento, insieme alla documentazione di Microsoft, del kernel Linux e di Android.
+- **Codice di terze parti incluso:**
+  - nel server: la libreria standard di Go e `golang.org/x/sys`, entrambe BSD 3-Clause;
+  - nell'app: la Kotlin Standard Library, Apache 2.0;
+  - nel repository: il Gradle Wrapper, Apache 2.0.
+- Tutte queste licenze sono compatibili con la BSD 3-Clause. I testi delle licenze sono inclusi:
+  - nel server: `PenBridge-Server -licenses`;
+  - nell'app: *Impostazioni › Licenze open source*.
+
+L'elenco completo, con le fonti consultate e la verifica di compatibilità, è in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

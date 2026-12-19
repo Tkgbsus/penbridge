@@ -162,8 +162,30 @@ class SettingsActivity : Activity() {
                 }
                 .setNegativeButton("Annulla", null).show()
         })
+        root.addView(Ui.spacer(c, 8))
+        root.addView(Ui.button(c, "Licenze open source") { showLicenses() })
         root.addView(Ui.spacer(c, 12))
-        root.addView(Ui.text(c, "PenBridge ${BuildConfigCompat.VERSION}", 12f, Ui.SUB).apply { gravity = Gravity.CENTER })
+        root.addView(Ui.text(c, "PenBridge ${BuildConfigCompat.VERSION} · licenza BSD 3-Clause", 12f, Ui.SUB).apply { gravity = Gravity.CENTER })
+    }
+
+    /** Licenses of PenBridge and of the third-party code inside the APK (assets/licenses.txt). */
+    private fun showLicenses() {
+        val text = try {
+            assets.open("licenses.txt").bufferedReader().use { it.readText() }
+        } catch (e: Exception) {
+            "Impossibile leggere le licenze: ${e.message}"
+        }
+        val tv = Ui.text(this, text, 12f, Ui.TEXT).apply {
+            typeface = android.graphics.Typeface.MONOSPACE
+            val p = Ui.dp(this@SettingsActivity, 16)
+            setPadding(p, p, p, p)
+            setTextIsSelectable(true)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Licenze open source")
+            .setView(ScrollView(this).apply { addView(tv) })
+            .setPositiveButton("Chiudi", null)
+            .show()
     }
 
     // ---------- Row builders ----------

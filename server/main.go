@@ -4,6 +4,7 @@ package main
 
 import (
 	"bufio"
+	_ "embed"
 	"flag"
 	"fmt"
 	"log"
@@ -19,6 +20,12 @@ import (
 
 const version = "1.0.0"
 
+// NOTICES.txt holds the licenses of PenBridge and of the third-party code
+// compiled into this executable (Go runtime, golang.org/x/sys).
+//
+//go:embed NOTICES.txt
+var notices string
+
 func main() {
 	setupConsole()
 	port := flag.Int("port", protocol.DefaultPort, "porta TCP/UDP")
@@ -29,7 +36,12 @@ func main() {
 	adbFlag := flag.String("adb", "auto", "percorso di adb per la connessione USB, oppure 'off'")
 	reset := flag.Bool("reset-pairing", false, "dimentica tutti i tablet associati e genera un nuovo PIN")
 	verbose := flag.Bool("v", false, "log dettagliato")
+	licenses := flag.Bool("licenses", false, "mostra le licenze di PenBridge e del codice di terze parti incluso")
 	flag.Parse()
+	if *licenses {
+		fmt.Print(notices)
+		return
+	}
 
 	logger := log.New(os.Stdout, "", log.Ltime)
 	fail := func(format string, a ...any) {
