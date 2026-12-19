@@ -309,3 +309,36 @@ func TestClosedSessionCannotInject(t *testing.T) {
 		t.Fatalf("input after disconnect: keys=%s wheels=%d mode=%s", got, dr.Count().Wheels, dr.Mode)
 	}
 }
+
+func TestLocalOnly(t *testing.T) {
+	dr := inject.NewDryRun(nil)
+	store, err := OpenStore(filepath.Join(t.TempDir(), "local.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := New(Config{Port: freePort(t), LocalOnly: true, RequirePIN: true}, dr, store, nil)
+	if err := srv.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(srv.Close)
+	addr := srv.tcpLn.Addr().(*net.TCPAddr)
+	if !addr.IP.IsLoopback() || srv.udp != nil || srv.disc != nil {
+		t.Fatalf("local-only server opened network listeners: %s, %v, %v", addr, srv.udp, srv.disc)
+	}
+
+	c, typ, payload := dialHello(t, addr.String(), protocol.Hello{V: protocol.Version, ID: "usb"})
+	defer c.Close()
+	var w protocol.Welcome
+	if typ != protocol.MsgWelcome || json.Unmarshal(payload, &w) != nil || w.UDPPort != 0 {
+		t.Fatalf("expected TCP-only welcome, got %d %s", typ, payload)
+	}
+	pkt := protocol.MarshalPen(w.Session, 1, []protocol.PenSample{{Flags: protocol.PenInRange}})
+	if err := protocol.WriteFrame(c, protocol.MsgStream, pkt); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "USB pen input", func() bool { return dr.Count().Pens >= 1 })
+	srv.Close()
+	if pens := dr.Snapshot(); len(pens) != 2 || !pens[0].InRange || pens[1].InRange {
+		t.Fatalf("expected pen release on shutdown: %+v", pens)
+	}
+}
