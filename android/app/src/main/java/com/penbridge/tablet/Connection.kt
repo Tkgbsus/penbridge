@@ -11,7 +11,6 @@ import java.io.IOException
 import java.io.OutputStream
 import java.net.DatagramPacket
 import java.net.DatagramSocket
-import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.nio.ByteBuffer
@@ -24,7 +23,7 @@ import java.util.concurrent.TimeUnit
  *
  * Latency design:
  *  - every input event is handed to a dedicated high-priority sender thread
- *    through a lock-free queue (the UI thread never touches the network);
+ *    through a blocking queue with non-blocking offers (the UI thread never touches the network);
  *  - pen samples go over UDP on Wi-Fi (no head-of-line blocking when a packet
  *    is lost: each packet carries the full pen state) with DSCP EF marking so
  *    Wi-Fi routers put them in the low-latency "voice" queue;
@@ -160,7 +159,9 @@ class Connection(
                 val out = sock.getOutputStream()
                 val inp = DataInputStream(BufferedInputStream(sock.getInputStream()))
 
-                val token = prefs.tokenFor(serverName.ifEmpty { host }) ?: prefs.tokenFor(host)
+                val peer = sock.inetAddress
+                val ip = peer.hostAddress ?: throw IOException("Indirizzo del PC non disponibile")
+                val token = if (pin.isNullOrEmpty() && !peer.isLoopbackAddress) prefs.tokenFor(ip, port) else null
                 val hello = JSONObject()
                     .put("v", Proto.VERSION)
                     .put("device", deviceName())
@@ -182,17 +183,20 @@ class Connection(
                     break
                 }
                 if (type != Proto.MSG_WELCOME) throw IOException("risposta inattesa")
-                val w = parseWelcome(JSONObject(String(payload)))
                 if (!alive()) break
+                val reply = JSONObject(String(payload))
+                val w = parseWelcome(reply)
+                val newToken = reply.optString("token", "")
+                if (!peer.isLoopbackAddress && newToken.isNotEmpty()) prefs.setToken(ip, port, newToken)
 
                 val udpWanted = when (prefs.transport) {
                     "tcp" -> false
-                    else -> !isUsb // adb reverse only forwards TCP
+                    else -> !peer.isLoopbackAddress // adb reverse only forwards TCP
                 }
                 if (udpWanted) {
                     u = DatagramSocket()
                     try { u.trafficClass = 0xB8 } catch (_: Exception) {}
-                    u.connect(InetAddress.getByName(host), w.udpPort)
+                    u.connect(peer, w.udpPort)
                     udp = u
                 }
                 session = w.session
@@ -258,12 +262,6 @@ class Connection(
         if (mons.isEmpty()) mons.add(Monitor("Desktop", 0, 0, 1920, 1080, true))
         val caps = j.optJSONObject("caps") ?: JSONObject()
         val name = j.optString("name", host)
-        val token = j.optString("token", "")
-        if (token.isNotEmpty()) {
-            prefs.setToken(name, token)
-            prefs.setToken(host, token)
-            if (serverName.isNotEmpty()) prefs.setToken(serverName, token)
-        }
         val ma = org.json.JSONArray()
         mons.forEach { ma.put(it.toJson()) }
         prefs.lastMonitorsJson = ma.toString()

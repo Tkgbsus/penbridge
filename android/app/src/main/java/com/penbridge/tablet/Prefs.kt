@@ -31,10 +31,10 @@ class Prefs(context: Context) {
             return id
         }
 
-    fun tokenFor(host: String): String? = sp.getString("token_$host", null)
-    fun setToken(host: String, token: String?) {
-        if (token == null) sp.edit().remove("token_$host").apply() else putStr("token_$host", token)
-    }
+    // Discovery names are supplied by the peer. Never look up credentials by
+    // display name, including the legacy token_* entries used by older builds.
+    fun tokenFor(ip: String, port: Int): String? = sp.getString("pairing_[$ip]:$port", null)
+    fun setToken(ip: String, port: Int, token: String) = putStr("pairing_[$ip]:$port", token)
 
     // ---- Last connection ----
     var lastHost: String
