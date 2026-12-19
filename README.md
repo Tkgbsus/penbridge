@@ -9,7 +9,11 @@ Ci sono due pezzi:
 | App **PenBridge** | tablet Android | `PenBridge.apk` |
 | **PenBridge Server** | PC | `PenBridge-Server-windows-amd64.exe` (Windows 10 1809+ / 11), `PenBridge-Server-linux-amd64` |
 
-Il server è un unico eseguibile: niente driver, niente installazione.
+Il server è un unico eseguibile. Su Linux richiede accesso a `/dev/uinput`.
+
+> **Usa solo dispositivi e reti fidate.** Il tablet può inviare anche comandi da tastiera. Il protocollo trasmette PIN, token ed eventi in chiaro. Verifica IP e porta sul PC prima di associarlo. Evita le reti pubbliche e non esporre il server a Internet.
+>
+> **Per usare solo il cavo con adb**, avvia il server con `-local-only`. Ascolta su `127.0.0.1` senza aprire porte sulla LAN. Le connessioni locali, comprese quelle inoltrate da adb, non richiedono il PIN. Autorizza solo dispositivi fidati. Il tethering USB usa la rete e richiede la modalità normale.
 
 ---
 
@@ -39,14 +43,14 @@ Cosa ho messo insieme in PenBridge:
 
 ### Fluidità: cosa fa di diverso
 
-1. **Eventi non bufferizzati** (`requestUnbufferedDispatch`): Android normalmente raggruppa gli eventi della penna e li consegna una volta per frame. PenBridge chiede di riceverli appena il digitalizzatore li produce, e li spedisce subito. Nessuno dei progetti open source analizzati lo fa.
-2. **Nessun campione perso**: anche i campioni "storici" raggruppati da Android vengono inviati.
+1. **Eventi non bufferizzati** (`requestUnbufferedDispatch`): Android normalmente raggruppa gli eventi della penna e li consegna una volta per frame. PenBridge chiede di riceverli appena il digitalizzatore li produce, e li spedisce subito.
+2. **Campioni storici**: anche i campioni "storici" raggruppati da Android vengono inviati.
 3. **UDP su Wi-Fi**: ogni pacchetto contiene lo stato completo della penna. Se un pacchetto si perde, il successivo lo sostituisce, senza i blocchi del TCP. I pacchetti sono marcati DSCP EF, la coda "voce" a bassa latenza del Wi-Fi.
 4. **Wi-Fi a bassa latenza** (`WIFI_MODE_FULL_LOW_LATENCY`): disattiva il risparmio energetico del Wi-Fi, che altrimenti causa picchi di 50-200 ms.
 5. **USB via adb reverse**: latenza minima e stabile. Il server configura adb da solo appena colleghi il cavo.
 6. **120 Hz** richiesti allo schermo del Tab S7, thread di invio ad alta priorità, nessun lavoro di rete sul thread grafico.
-7. **Sul PC** tutte le iniezioni avvengono su un solo thread dedicato, in ordine, a priorità alta.
-8. **Sicurezza anti-penna-bloccata**: se il collegamento cade, il PC solleva la penna e rilascia i tasti entro mezzo secondo.
+7. **Sul PC** tutte le iniezioni avvengono su un solo thread dedicato, in ordine.
+8. **Sicurezza anti-penna-bloccata**: dopo circa mezzo secondo senza campioni il PC solleva la penna e le dita. I tasti vengono rilasciati quando il server rileva la disconnessione. Il timeout per il silenzio sul canale TCP è di 15 secondi.
 9. **Stabilizzazione opzionale** (filtro One Euro): spenta di default, perché ogni filtro aggiunge ritardo.
 
 ---
@@ -56,8 +60,8 @@ Cosa ho messo insieme in PenBridge:
 ### Sul PC (Windows)
 
 1. Scarica `PenBridge-Server-windows-amd64.exe` (`windows-arm64` per i PC con processore ARM).
-2. Avvialo con doppio clic. Se compare l'avviso di SmartScreen, scegli *Ulteriori informazioni › Esegui comunque*: l'eseguibile non è firmato.
-3. Quando Windows Firewall lo chiede, consenti l'accesso alle **reti private**.
+2. Avvialo con doppio clic. L'eseguibile non è firmato. Verifica la provenienza del file prima di eseguirlo.
+3. Per Wi-Fi e tethering consenti l'accesso nel firewall solo sulle **reti private fidate**.
 4. Lascia aperta la finestra: mostra l'indirizzo IP e il **PIN**.
 
 **Per usare il cavo USB** (consigliato, latenza minima):
@@ -102,9 +106,9 @@ Per l'USB installa `adb` (pacchetto `android-tools-adb` o `android-tools`).
 
 1. Copia `PenBridge.apk` sul tablet e aprilo. Consenti l'installazione da origini sconosciute se richiesto.
 2. Apri PenBridge:
-   - **Wi-Fi**: il PC compare nell'elenco. Toccalo e inserisci il PIN (solo la prima volta).
+   - **Wi-Fi**: il PC compare nell'elenco. Confronta l’indirizzo IP con quello nella finestra del server e inserisci il PIN alla prima associazione.
    - **USB**: tocca *Collega via USB*.
-   - **Tethering USB** (solo cavo, niente da installare): attiva *Impostazioni › Connessioni › Router Wi-Fi e tethering › Tethering USB* col cavo collegato. Il PC compare nell'elenco, senza bisogno di adb. Windows di solito considera questa connessione una **rete pubblica**: se il PC non compare, consenti PenBridge anche sulle reti pubbliche nel firewall (*Sicurezza di Windows › Firewall e protezione rete › Consenti app attraverso il firewall*), oppure imposta quella rete come privata.
+   - **Tethering USB** (solo cavo, niente da installare): attiva *Impostazioni › Connessioni › Router Wi-Fi e tethering › Tethering USB* col cavo collegato. Il PC compare nell'elenco, senza bisogno di adb. Windows di solito considera questa connessione una **rete pubblica**: se il PC non compare, imposta come privata solo la rete di tethering del tuo tablet.
 
 ---
 
@@ -150,8 +154,8 @@ Per l'USB installa `adb` (pacchetto `android-tools-adb` o `android-tools`).
 
 | Problema | Soluzione |
 |---|---|
-| Il PC non compare nell'elenco | Il server è avviato? Stessa rete? Firewall di Windows: consenti PenBridge sulle reti private (e su quelle pubbliche se usi il tethering USB). Prova l'IP manuale. Alcune reti (ospiti, aziendali) bloccano la comunicazione tra dispositivi. |
-| "PIN" chiesto di nuovo | Normale se cambi PC o se hai usato `-reset-pairing`. |
+| Il PC non compare nell'elenco | Il server è avviato? Stessa rete? Firewall di Windows: consenti PenBridge sulle reti private. Prova l'IP manuale. Alcune reti (ospiti, aziendali) bloccano la comunicazione tra dispositivi. |
+| "PIN" chiesto di nuovo | Ripeti l’associazione dopo l’aggiornamento dalle versioni che salvavano il token per nome, se cambia IP o porta, o dopo `-reset-pairing`. |
 | Niente pressione | Controlla l'impostazione Windows Ink del programma (tabella sopra) e che *Uscita sul PC* sia *Penna*. |
 | Il tratto scatta su Wi-Fi | Usa il 5 GHz o, meglio, USB. In alto il *ping* dovrebbe stare sotto i 10 ms. |
 | "UDP bloccato: passo a TCP" | Il firewall blocca l'UDP. Funziona lo stesso, ma è un po' meno fluido sul Wi-Fi. Consenti PenBridge nel firewall. |
@@ -163,7 +167,8 @@ Opzioni del server (`PenBridge-Server -h`):
 ```
 -port 47800          porta TCP/UDP
 -name "Studio"       nome mostrato sul tablet
--no-pin              niente PIN (sconsigliato su reti condivise)
+-local-only          solo TCP locale per adb reverse, senza UDP e ricerca in rete
+-no-pin              consente il controllo senza PIN (sconsigliato)
 -feedback default    cursore Windows: default | indirect | none
 -adb off             non usare adb
 -reset-pairing       dimentica i tablet associati e genera un nuovo PIN
@@ -175,7 +180,7 @@ Opzioni del server (`PenBridge-Server -h`):
 
 ## 6. Compilare da sorgente
 
-**Server** (Go 1.24+):
+**Server** (Go 1.26+):
 
 ```bash
 cd server && go test ./... && GOOS=windows GOARCH=amd64 go build -ldflags="-s -w" -o PenBridge-Server.exe .
