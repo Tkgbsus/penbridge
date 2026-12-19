@@ -1,82 +1,90 @@
 # PenBridge
 
-Usa il **Samsung Galaxy Tab S7 + S Pen** (o un altro tablet Android con penna attiva) come **tavoletta grafica per il PC**, con pressione, hover, inclinazione e tasto della penna.
+*English · [Italiano](README.it.md)*
 
-Ci sono due pezzi:
+Use a **Samsung Galaxy Tab S7 + S Pen** (or any other Android tablet with an active stylus) as a **graphics tablet for your PC**, with pressure, hover, tilt and the pen button.
 
-| Pezzo | Dove gira | File |
+There are two parts:
+
+| Part | Runs on | File |
 |---|---|---|
-| App **PenBridge** | tablet Android | `PenBridge.apk` |
+| **PenBridge** app | Android tablet | `PenBridge.apk` |
 | **PenBridge Server** | PC | `PenBridge-Server-windows-amd64.exe` (Windows 10 1809+ / 11), `PenBridge-Server-linux-amd64` |
 
-Il server è un unico eseguibile: niente driver, niente installazione.
+The server is a single executable: no drivers, no installation.
+
+> The app's interface and the server's messages are currently in Italian. App menu names below are given in Italian with an English translation.
 
 ---
 
-## 1. Cosa esiste già (ricerca) e cosa ho preso da ciascuno
+## 1. What already exists (research) and what PenBridge takes from each
 
-| Soluzione | Tipo | Punti forti | Limiti |
+| Solution | Type | Strengths | Limitations |
 |---|---|---|---|
-| **SuperDisplay** (Play Store) | a pagamento, chiuso, Windows | penna con pressione su USB e Wi-Fi, il tablet fa da secondo schermo | serve il suo driver sul PC, solo Windows |
-| **EasyCanvas** | a pagamento, chiuso | pen display via USB | serve il suo driver |
-| **VirtualTablet** (Sunnyside Soft) | a pagamento, chiuso | Wi-Fi/USB e Bluetooth, pressione S Pen | alcuni utenti segnalano problemi di pressione in Krita |
-| **Weylus** | open source (Rust) | via browser, pressione/inclinazione su Linux (uinput), su Windows iniezione penna sintetica | latenza del browser, niente pannello scorciatoie |
-| **ZestPen** (ex *Drawing Tablet*) | open source (MIT) | Wacom virtuale via uinput, gesti, mirroring dello schermo | solo Linux con Wayland |
-| **GfxTablet** | open source | semplice, UDP, pressione | solo Linux, non più mantenuto |
-| **XorgTablet** | open source | UDP | solo X.org con driver dedicato, vecchio |
+| **SuperDisplay** (Play Store) | paid, closed source, Windows | pen with pressure over USB and Wi-Fi, the tablet works as a second screen | needs its own driver on the PC, Windows only |
+| **EasyCanvas** | paid, closed source | pen display over USB | needs its own driver |
+| **VirtualTablet** (Sunnyside Soft) | paid, closed source | Wi-Fi/USB and Bluetooth, S Pen pressure | some users report pressure problems in Krita |
+| **Weylus** | open source (Rust) | runs in the browser, pressure/tilt on Linux (uinput), synthetic pen injection on Windows | browser latency, no shortcut panel |
+| **ZestPen** (formerly *Drawing Tablet*) | open source (MIT) | virtual Wacom via uinput, gestures, screen mirroring | Linux with Wayland only |
+| **GfxTablet** | open source | simple, UDP, pressure | Linux only, no longer maintained |
+| **XorgTablet** | open source | UDP | X.org only, needs a dedicated driver, old |
 
-Cosa ho messo insieme in PenBridge:
+What PenBridge combines:
 
-- **Penna Windows Ink nativa senza driver** (stessa API `InjectSyntheticPointerInput` usata da Weylus su Windows): pressione a 1024 livelli, inclinazione, tasto laterale, gomma, hover. Funziona in Photoshop, Krita, Clip Studio Paint, Blender, OneNote e negli altri programmi che usano Windows Ink.
-- **Wacom virtuale su Linux** via uinput (come ZestPen/Weylus/GfxTablet), su X11 e Wayland.
-- **Pannello di scorciatoie personalizzabile** (come le ExpressKeys Wacom e i pulsanti di SuperDisplay/VirtualTablet), con preset per Photoshop, Krita, Clip Studio, Medibang/FireAlpaca. I tasti possono essere *premi*, *tieni premuto* (es. Spazio per la mano mentre disegni) o *interruttore*.
-- **Gesti con le dita** (come ZestPen/Procreate): 2 dita per scorrere, pizzico per lo zoom, tocco con 2 dita = annulla, 3 dita = ripeti. In alternativa: **tocco multi-touch nativo** sul PC, oppure dita disattivate.
-- **Palm rejection**: le dita vengono ignorate mentre la penna è vicina allo schermo, e i contatti larghi (il palmo) sempre.
-- **Curva di pressione** con anteprima, zona morta, saturazione e pressione minima (come i driver Wacom/OpenTabletDriver).
-- **Mappatura con le proporzioni corrette** (niente cerchi che diventano ovali), scelta dello schermo, area personalizzata.
-- **USB, Wi-Fi e tethering USB**, con ricerca automatica del PC e associazione con PIN.
-- **Prova penna**: schermata che mostra pressione grezza e dopo la curva, inclinazione, tasto e campioni al secondo.
+- **Native Windows Ink pen, no driver needed** (the same `InjectSyntheticPointerInput` API Weylus uses on Windows): 1024 pressure levels, tilt, side button, eraser, hover. Works in Photoshop, Krita, Clip Studio Paint, Blender, OneNote and other apps that use Windows Ink.
+- **Virtual Wacom tablet on Linux** via uinput (like ZestPen/Weylus/GfxTablet), on X11 and Wayland.
+- **Customizable shortcut panel** (like Wacom ExpressKeys and the SuperDisplay/VirtualTablet buttons), with presets for Photoshop, Krita, Clip Studio and Medibang/FireAlpaca. Each key can be *tap*, *hold* (e.g. Space to pan while drawing) or *toggle*.
+- **Finger gestures** (like ZestPen/Procreate):
+  - two fingers to scroll and pinch to zoom;
+  - two-finger tap = undo, three-finger tap = redo.
 
-### Fluidità: cosa fa di diverso
+  Alternatively, fingers can be sent as **native multi-touch** to the PC, or turned off.
+- **Palm rejection**: fingers are ignored while the pen is near the screen, and large contacts (the palm) are always ignored.
+- **Pressure curve** with live preview, dead zone, saturation and minimum pressure (like the Wacom and OpenTabletDriver drivers).
+- **Correct aspect-ratio mapping** (circles stay circles), monitor selection, custom area.
+- **USB, Wi-Fi and USB tethering**, with automatic PC discovery and PIN pairing.
+- **Pen test screen**: shows raw pressure, pressure after the curve, tilt, button and samples per second.
 
-1. **Eventi non bufferizzati** (`requestUnbufferedDispatch`): Android normalmente raggruppa gli eventi della penna e li consegna una volta per frame. PenBridge chiede di riceverli appena il digitalizzatore li produce, e li spedisce subito. Nessuno dei progetti open source analizzati lo fa.
-2. **Nessun campione perso**: anche i campioni "storici" raggruppati da Android vengono inviati.
-3. **UDP su Wi-Fi**: ogni pacchetto contiene lo stato completo della penna. Se un pacchetto si perde, il successivo lo sostituisce, senza i blocchi del TCP. I pacchetti sono marcati DSCP EF, la coda "voce" a bassa latenza del Wi-Fi.
-4. **Wi-Fi a bassa latenza** (`WIFI_MODE_FULL_LOW_LATENCY`): disattiva il risparmio energetico del Wi-Fi, che altrimenti causa picchi di 50-200 ms.
-5. **USB via adb reverse**: latenza minima e stabile. Il server configura adb da solo appena colleghi il cavo.
-6. **120 Hz** richiesti allo schermo del Tab S7, thread di invio ad alta priorità, nessun lavoro di rete sul thread grafico.
-7. **Sul PC** tutte le iniezioni avvengono su un solo thread dedicato, in ordine, a priorità alta.
-8. **Sicurezza anti-penna-bloccata**: se il collegamento cade, il PC solleva la penna e rilascia i tasti entro mezzo secondo.
-9. **Stabilizzazione opzionale** (filtro One Euro): spenta di default, perché ogni filtro aggiunge ritardo.
+### Smoothness: what it does differently
+
+1. **Unbuffered input events** (`requestUnbufferedDispatch`): Android normally batches pen events and delivers them once per frame. PenBridge asks to receive them as soon as the digitizer produces them, and sends them immediately. None of the open-source projects reviewed does this.
+2. **No lost samples**: the "historical" samples Android batches together are sent too.
+3. **UDP over Wi-Fi**: every packet carries the complete pen state. If a packet is lost, the next one replaces it, without TCP stalls. Packets are marked DSCP EF, the low-latency "voice" queue of Wi-Fi.
+4. **Low-latency Wi-Fi** (`WIFI_MODE_FULL_LOW_LATENCY`): turns off Wi-Fi power saving, which otherwise causes 50-200 ms spikes.
+5. **USB via adb reverse**: lowest and steadiest latency. The server sets adb up by itself as soon as you plug in the cable.
+6. **120 Hz** requested from the Tab S7 display, a high-priority sending thread, and no network work on the UI thread.
+7. **On the PC**, all injections happen on a single dedicated thread, in order, at high priority.
+8. **No stuck pen**: if the connection drops, the PC lifts the pen and releases all keys within half a second.
+9. **Optional smoothing** (One Euro filter): off by default, because every filter adds delay.
 
 ---
 
-## 2. Installazione
+## 2. Installation
 
-### Sul PC (Windows)
+### On the PC (Windows)
 
-1. Scarica `PenBridge-Server-windows-amd64.exe` (`windows-arm64` per i PC con processore ARM).
-2. Avvialo con doppio clic. Se compare l'avviso di SmartScreen, scegli *Ulteriori informazioni › Esegui comunque*: l'eseguibile non è firmato.
-3. Quando Windows Firewall lo chiede, consenti l'accesso alle **reti private**.
-4. Lascia aperta la finestra: mostra l'indirizzo IP e il **PIN**.
+1. Download `PenBridge-Server-windows-amd64.exe` (`windows-arm64` for PCs with an ARM processor).
+2. Double-click it. If SmartScreen shows a warning, choose *More info › Run anyway*: the executable is not signed.
+3. When Windows Firewall asks, allow access on **private networks**.
+4. Keep the window open: it shows the IP address and the **PIN**.
 
-**Per usare il cavo USB** (consigliato, latenza minima):
+**To use the USB cable** (recommended, lowest latency):
 
-1. Scarica gli *SDK Platform-Tools* di Android dal sito ufficiale per sviluppatori Android e estrai lo zip.
-2. Copia `adb.exe`, `AdbWinApi.dll` e `AdbWinUsbApi.dll` nella stessa cartella di PenBridge, oppure in `C:\platform-tools\`.
-3. Sul tablet attiva il debug USB:
-   1. *Impostazioni › Info sul tablet › Informazioni software*: tocca 7 volte *Numero build*.
-   2. *Impostazioni › Opzioni sviluppatore*: attiva *Debug USB*.
-4. Collega il cavo e conferma sul tablet l'autorizzazione al debug.
-5. Nella finestra di PenBridge comparirà "USB pronto". Sull'app tocca **Collega via USB**.
+1. Download Android *SDK Platform-Tools* from the official Android developer website and unzip it.
+2. Copy `adb.exe`, `AdbWinApi.dll` and `AdbWinUsbApi.dll` into the same folder as PenBridge, or into `C:\platform-tools\`.
+3. Enable USB debugging on the tablet:
+   1. *Settings › About tablet › Software information*: tap *Build number* 7 times.
+   2. *Settings › Developer options*: turn on *USB debugging*.
+4. Plug in the cable and confirm the debugging authorization on the tablet.
+5. The PenBridge window will show "USB pronto" (USB ready). In the app, tap **Collega via USB** (Connect via USB).
 
-### Sul PC (Linux)
+### On the PC (Linux)
 
 ```bash
 chmod +x PenBridge-Server-linux-amd64
 ```
 
-Permesso permanente per creare la tavoletta virtuale:
+Permanent permission to create the virtual tablet:
 
 ```bash
 echo 'KERNEL=="uinput", SUBSYSTEM=="misc", TAG+="uaccess", OPTIONS+="static_node=uinput"' | sudo tee /etc/udev/rules.d/60-penbridge.rules
@@ -86,7 +94,7 @@ echo 'KERNEL=="uinput", SUBSYSTEM=="misc", TAG+="uaccess", OPTIONS+="static_node
 echo uinput | sudo tee /etc/modules-load.d/uinput.conf
 ```
 
-Poi riavvia, oppure esegui una volta:
+Then reboot, or run once:
 
 ```bash
 sudo modprobe uinput && sudo udevadm control --reload && sudo udevadm trigger
@@ -96,84 +104,85 @@ sudo modprobe uinput && sudo udevadm control --reload && sudo udevadm trigger
 ./PenBridge-Server-linux-amd64
 ```
 
-Per l'USB installa `adb` (pacchetto `android-tools-adb` o `android-tools`).
+For USB, install `adb` (package `android-tools-adb` or `android-tools`).
 
-### Sul tablet
+### On the tablet
 
-1. Copia `PenBridge.apk` sul tablet e aprilo. Consenti l'installazione da origini sconosciute se richiesto.
-2. Apri PenBridge:
-   - **Wi-Fi**: il PC compare nell'elenco. Toccalo e inserisci il PIN (solo la prima volta).
-   - **USB**: tocca *Collega via USB*.
-   - **Tethering USB** (solo cavo, niente da installare): attiva *Impostazioni › Connessioni › Router Wi-Fi e tethering › Tethering USB* col cavo collegato. Il PC compare nell'elenco, senza bisogno di adb. Windows di solito considera questa connessione una **rete pubblica**: se il PC non compare, consenti PenBridge anche sulle reti pubbliche nel firewall (*Sicurezza di Windows › Firewall e protezione rete › Consenti app attraverso il firewall*), oppure imposta quella rete come privata.
+1. Copy `PenBridge.apk` to the tablet and open it. Allow installing from unknown sources if asked.
+2. Open PenBridge:
+   - **Wi-Fi**: the PC appears in the list. Tap it and enter the PIN (first time only).
+   - **USB**: tap *Collega via USB* (Connect via USB).
+   - **USB tethering** (cable only, nothing to install): with the cable plugged in, turn on *Settings › Connections › Mobile Hotspot and Tethering › USB tethering*. The PC appears in the list, no adb needed. Windows usually treats this connection as a **public network**: if the PC does not appear, allow PenBridge on public networks too in the firewall (*Windows Security › Firewall & network protection › Allow an app through firewall*), or set that network as private.
 
 ---
 
-## 3. Impostazioni consigliate
+## 3. Recommended settings
 
-### Programmi di disegno (Windows)
+### Drawing apps (Windows)
 
-| Programma | Impostazione per la pressione |
+| App | Setting for pressure |
 |---|---|
-| **Photoshop** | Usa Windows Ink di default. Se hai un file `PSUserConfig.txt` con `UseSystemStylus 0`, cancellalo. |
-| **Krita** | *Impostazioni › Configura Krita › Impostazioni tavoletta › API input tavoletta*: **Windows 8+ Pointer Input (Windows Ink)** |
-| **Clip Studio Paint** | *File › Preferenze › Tavoletta*: **Usa TabletPC (Windows Ink)** |
-| **Blender** | *Preferenze › Input › Tablet API*: **Windows Ink** |
-| **GIMP 3** | *Preferenze › Dispositivi di input › Pointer Input API*: **Windows Ink** |
-| Programmi solo Wintab | niente pressione: usa *Uscita sul PC › Mouse* |
+| **Photoshop** | Uses Windows Ink by default. If you have a `PSUserConfig.txt` file containing `UseSystemStylus 0`, delete it. |
+| **Krita** | *Settings › Configure Krita › Tablet settings › Tablet Input API*: **Windows 8+ Pointer Input (Windows Ink)** |
+| **Clip Studio Paint** | *File › Preferences › Tablet*: **Use TabletPC (Windows Ink)** |
+| **Blender** | *Preferences › Input › Tablet API*: **Windows Ink** |
+| **GIMP 3** | *Preferences › Input Devices › Pointer Input API*: **Windows Ink** |
+| Wintab-only apps | no pressure: set *Uscita sul PC* (PC output) to *Mouse* |
 
 ### Windows
 
-- **Clic destro tenendo ferma la penna**: se quando tieni ferma la penna parte il clic destro, disattivalo in *Pannello di controllo › Penna e input tocco › Tieni premuto › Impostazioni*, togliendo la spunta da "Abilita tieni premuto per fare clic con il pulsante destro". Su Windows 11 cerca anche in *Impostazioni › Bluetooth e dispositivi › Penna e Windows Ink*.
-- **Cursore della penna**: Windows mostra il cursore della penna, di solito un puntino. Se preferisci un altro comportamento, avvia il server con `-feedback indirect` (feedback da dispositivo indiretto, come un touchpad) oppure `-feedback none` (nessun effetto visivo). Puoi farlo creando un collegamento all'exe e aggiungendo l'opzione in *Destinazione*. In *Impostazioni › Bluetooth e dispositivi › Penna e Windows Ink* puoi anche scegliere se mostrare il cursore.
-- **Programmi avviati come amministratore**: Windows non permette di controllarli da un programma normale. Avvia anche PenBridge come amministratore, se serve.
+- **Right-click when holding the pen still**: if holding the pen still triggers a right-click, turn it off in *Control Panel › Pen and Touch › Press and hold › Settings* by unchecking "Enable press and hold for right-clicking". On Windows 11, also look in *Settings › Bluetooth & devices › Pen & Windows Ink*.
+- **Pen cursor**: Windows shows the pen cursor, usually a small dot. If you prefer a different behavior, start the server with `-feedback indirect` (feedback like an indirect device, such as a touchpad) or `-feedback none` (no visual effects). You can do this by creating a shortcut to the exe and adding the option to *Target*. In *Settings › Bluetooth & devices › Pen & Windows Ink* you can also choose whether to show the cursor.
+- **Apps running as administrator**: Windows does not let a normal program control them. If needed, run PenBridge as administrator too.
 
 ### Samsung Tab S7
 
-- **120 Hz**: *Impostazioni › Schermo › Fluidità movimenti › Adattiva*.
-- **Air command**: se premendo il tasto della S Pen vicino allo schermo si apre il menu Air command, disattivalo in *Impostazioni › Funzioni avanzate › S Pen › Air command*.
-- **Hover**: il cursore in hover usa gli eventi di prossimità della S Pen. Se in *Prova penna* lo stato non diventa mai "hover", controlla che le opzioni di prossimità/Air view della S Pen siano attive.
-- La pressione della S Pen arriva fino a 4096 livelli. Usa *Prova penna* per verificare che "Pressione" arrivi vicino a 1.000 premendo forte. Se non ci arriva, abbassa *Pressione massima raggiunta a*.
+- **120 Hz**: *Settings › Display › Motion smoothness › Adaptive*.
+- **Air command**: if pressing the S Pen button near the screen opens the Air command menu, turn it off in *Settings › Advanced features › S Pen › Air command*.
+- **Hover**: the hover cursor uses the S Pen proximity events. If the status in *Prova penna* (Pen test) never becomes "hover", check that the S Pen proximity/Air view options are on.
+- The S Pen reports up to 4096 pressure levels. Use *Prova penna* (Pen test) to check that "Pressione" (pressure) gets close to 1.000 when pressing hard. If it doesn't, lower *Pressione massima raggiunta a* (full pressure reached at).
 
 ---
 
-## 4. Uso
+## 4. Usage
 
-- **Area chiara** = lo schermo del PC, con le stesse proporzioni. Toccare fuori dall'area la blocca sul bordo.
-- **Barra in alto**: stato, tipo di collegamento, *ping* e *Hz*, cioè i campioni della penna al secondo. Con il Tab S7 aspettati più di 100 Hz.
-- **Pannello scorciatoie**: tocca ✎ per modificarlo. Tocca un pulsante per cambiarlo o eliminarlo, + per aggiungerne. I tasti si scrivono come `ctrl+z`, `ctrl+shift+z`, `space`, `alt`, `[`, `plus` (+), `f5`… Ci sono anche azioni speciali:
-  - `@eraser`: la penna diventa gomma.
-  - `@monitor`: cambia schermo.
-  - `@mode`: alterna penna e mouse.
-- **Tasto della S Pen**: di default fa il clic destro (tasto penna di Windows Ink). Nelle impostazioni può diventare gomma, Spazio (mano), Alt (contagocce), Ctrl, Shift, Annulla.
+- **Light area** = the PC screen, with the same proportions. Touching outside the area pins the pen to its edge.
+- **Top bar**: status, connection type, *ping* and *Hz*, i.e. pen samples per second. With the Tab S7, expect more than 100 Hz.
+- **Shortcut panel**: tap ✎ to edit it. Tap a button to change or delete it, or + to add one. Keys are written like `ctrl+z`, `ctrl+shift+z`, `space`, `alt`, `[`, `plus` (+), `f5`… There are also special actions:
+  - `@eraser`: the pen becomes an eraser.
+  - `@monitor`: switches monitor.
+  - `@mode`: toggles pen and mouse.
+- **S Pen button**: right-click by default (Windows Ink pen button). In the settings it can become eraser, Space (pan), Alt (color picker), Ctrl, Shift or Undo.
 
-## 5. Problemi comuni
+## 5. Troubleshooting
 
-| Problema | Soluzione |
+| Problem | Solution |
 |---|---|
-| Il PC non compare nell'elenco | Il server è avviato? Stessa rete? Firewall di Windows: consenti PenBridge sulle reti private (e su quelle pubbliche se usi il tethering USB). Prova l'IP manuale. Alcune reti (ospiti, aziendali) bloccano la comunicazione tra dispositivi. |
-| "PIN" chiesto di nuovo | Normale se cambi PC o se hai usato `-reset-pairing`. |
-| Niente pressione | Controlla l'impostazione Windows Ink del programma (tabella sopra) e che *Uscita sul PC* sia *Penna*. |
-| Il tratto scatta su Wi-Fi | Usa il 5 GHz o, meglio, USB. In alto il *ping* dovrebbe stare sotto i 10 ms. |
-| "UDP bloccato: passo a TCP" | Il firewall blocca l'UDP. Funziona lo stesso, ma è un po' meno fluido sul Wi-Fi. Consenti PenBridge nel firewall. |
-| Linux: `cannot open /dev/uinput` | Vedi la regola udev nella sezione Installazione. |
-| Linux: la tavoletta copre tutti gli schermi | Su GNOME/KDE puoi mappare "PenBridge Pen" a uno schermo nelle impostazioni della tavoletta, oppure scegli lo schermo dall'app. |
+| The PC does not appear in the list | Is the server running? Same network? Windows Firewall: allow PenBridge on private networks (and public ones if you use USB tethering). Try the manual IP. Some networks (guest, corporate) block device-to-device traffic. |
+| The PIN is asked again | Normal if you change PC or used `-reset-pairing`. |
+| No pressure | Check the app's Windows Ink setting (table above) and that *Uscita sul PC* (PC output) is set to *Penna* (pen). |
+| Strokes stutter on Wi-Fi | Use 5 GHz or, better, USB. The *ping* in the top bar should stay below 10 ms. |
+| "UDP bloccato: passo a TCP" (UDP blocked: switching to TCP) | The firewall blocks UDP. It still works, but is a bit less smooth on Wi-Fi. Allow PenBridge in the firewall. |
+| Linux: `cannot open /dev/uinput` | See the udev rule in the Installation section. |
+| Linux: the tablet covers all monitors | On GNOME/KDE you can map "PenBridge Pen" to one monitor in the tablet settings, or pick the monitor in the app. |
 
-Opzioni del server (`PenBridge-Server -h`):
+Server options (`PenBridge-Server -h`):
 
 ```
--port 47800          porta TCP/UDP
--name "Studio"       nome mostrato sul tablet
--no-pin              niente PIN (sconsigliato su reti condivise)
--feedback default    cursore Windows: default | indirect | none
--adb off             non usare adb
--reset-pairing       dimentica i tablet associati e genera un nuovo PIN
--dry-run             non muove nulla, stampa gli eventi (test)
--v                   log dettagliato
+-port 47800          TCP/UDP port
+-name "Studio"       name shown on the tablet
+-no-pin              no PIN (not recommended on shared networks)
+-feedback default    Windows cursor: default | indirect | none
+-adb off             do not use adb
+-reset-pairing       forget paired tablets and generate a new PIN
+-licenses            show the licenses of PenBridge and bundled third-party code
+-dry-run             move nothing, just print received events (testing)
+-v                   verbose log
 ```
 
 ---
 
-## 6. Compilare da sorgente
+## 6. Building from source
 
 **Server** (Go 1.24+):
 
@@ -181,51 +190,51 @@ Opzioni del server (`PenBridge-Server -h`):
 cd server && go test ./... && GOOS=windows GOARCH=amd64 go build -ldflags="-s -w" -o PenBridge-Server.exe .
 ```
 
-**App** (Android Studio, oppure JDK 17+ e Android SDK 35):
+**App** (Android Studio, or JDK 17+ and Android SDK 35):
 
 ```bash
 cd android && ./gradlew assembleRelease
 ```
 
-Test dell'app: test unitari, simulazione degli eventi S Pen con Robolectric e prova end-to-end contro il server Go vero.
+The APK is created in `android/app/build/outputs/apk/release/`. Without the `PENBRIDGE_KEYSTORE*` variables it is signed with the debug key.
+
+App tests: unit tests, S Pen event simulation with Robolectric, and an end-to-end test against the real Go server.
 
 ```bash
 cd server && go build -o /tmp/pbserver . && cd ../android && PENBRIDGE_SERVER_BIN=/tmp/pbserver ./gradlew testDebugUnitTest
 ```
 
-L'APK viene creato in `android/app/build/outputs/apk/release/`. Senza le variabili `PENBRIDGE_KEYSTORE*` è firmato con la chiave di debug.
-
-## 7. Come funziona
+## 7. How it works
 
 ```
 Tablet (Kotlin)                                   PC (Go)
-PenSurface  --campioni-->  coda  -->  thread invio  ==UDP/TCP==>  sessione --> thread iniezione --> Windows Ink / uinput
-(eventi non bufferizzati)              (priorità alta)               (watchdog,   (un solo thread,
-                                                                     sequenza)     ordinato)
+PenSurface  --samples-->  queue  -->  sender thread  ==UDP/TCP==>  session --> injection thread --> Windows Ink / uinput
+(unbuffered events)                    (high priority)               (watchdog,   (single thread,
+                                                                     sequencing)   in order)
 ```
 
-- Canale di controllo TCP 47800: handshake, PIN/token, configurazione, tasti, rotella, ping.
-- Flusso della penna su UDP 47800, oppure dentro il TCP su USB. Ogni campione occupa 12 byte: stato, x/y normalizzate a 16 bit, pressione a 16 bit, inclinazione X/Y, tempo.
-- Ricerca automatica: broadcast UDP sulla porta 47801.
-- Dettagli in `server/protocol/protocol.go` e `android/app/src/main/java/com/penbridge/tablet/Proto.kt`.
+- TCP control channel on port 47800: handshake, PIN/token, configuration, keys, wheel, ping.
+- Pen stream on UDP port 47800, or inside the TCP connection over USB. Each sample takes 12 bytes: state, 16-bit normalized x/y, 16-bit pressure, X/Y tilt, time.
+- Automatic discovery: UDP broadcast on port 47801.
+- Details in `server/protocol/protocol.go` and `android/app/src/main/java/com/penbridge/tablet/Proto.kt`.
 
-## Limiti attuali
+## Current limitations
 
-- Non mostra lo schermo del PC sul tablet: è una tavoletta "alla Intuos", non un display.
-- macOS non è ancora supportato.
-- Funziona con i programmi che usano Windows Ink. I programmi che usano solo Wintab ricevono il mouse, senza pressione.
+- It does not show the PC screen on the tablet: it is an Intuos-style tablet, not a pen display.
+- macOS is not supported yet.
+- It works with apps that use Windows Ink. Apps that only use Wintab get mouse input, without pressure.
 
-## Licenza, crediti e codice di terze parti
+## License, credits and third-party code
 
-PenBridge è distribuito con licenza BSD 3-Clause: vedi [LICENSE](LICENSE).
+PenBridge is released under the BSD 3-Clause license: see [LICENSE](LICENSE).
 
-- **Non contiene codice copiato da altri progetti.** Weylus, ZestPen e GfxTablet sono stati solo studiati come riferimento, insieme alla documentazione di Microsoft, del kernel Linux e di Android.
-- **Codice di terze parti incluso:**
-  - nel server: la libreria standard di Go e `golang.org/x/sys`, entrambe BSD 3-Clause;
-  - nell'app: la Kotlin Standard Library, Apache 2.0;
-  - nel repository: il Gradle Wrapper, Apache 2.0.
-- Tutte queste licenze sono compatibili con la BSD 3-Clause. I testi delle licenze sono inclusi:
-  - nel server: `PenBridge-Server -licenses`;
-  - nell'app: *Impostazioni › Licenze open source*.
+- **It contains no code copied from other projects.** Weylus, ZestPen and GfxTablet were only studied as references, together with the Microsoft, Linux kernel and Android documentation.
+- **Bundled third-party code:**
+  - in the server: the Go standard library and `golang.org/x/sys`, both BSD 3-Clause;
+  - in the app: the Kotlin Standard Library, Apache 2.0;
+  - in the repository: the Gradle Wrapper, Apache 2.0.
+- All of these licenses are compatible with BSD 3-Clause. The license texts are included:
+  - in the server: `PenBridge-Server -licenses`;
+  - in the app: *Impostazioni › Licenze open source* (Settings › Open source licenses).
 
-L'elenco completo, con le fonti consultate e la verifica di compatibilità, è in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+The full list, with the sources consulted and the compatibility check, is in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
