@@ -2,15 +2,17 @@
 
 *English · [Italiano](README.it.md)*
 
+[Installation](#2-installation) · [Troubleshooting](#5-troubleshooting) · [Build](#6-building-from-source) · [Architecture](docs/architecture.md) · [Protocol](docs/protocol.md)
+
 > **About this project.** PenBridge is a hobby project with no ambitions. It was written entirely by an AI: I simply use it, as a user. It is provided as is, without any warranty.
 
 Use a **Samsung Galaxy Tab S7 + S Pen** (or any other Android tablet with an active stylus) as a **graphics tablet for your PC**, with pressure, hover, tilt and the pen button.
 
-There are two parts:
+**First run.** Open the latest [successful build on `main`](https://github.com/Tkgbsus/penbridge/actions/workflows/build.yml?query=branch%3Amain). Sign in to GitHub and download the `apk` and `server` archives from the same run under *Artifacts*. Extract both, install the APK and open **Prova penna** to test pressure before connecting the PC. PenBridge controls the pointer on the PC and shows a local stroke preview on the tablet.
 
 | Part | Runs on | File |
 |---|---|---|
-| **PenBridge** app | Android tablet | `PenBridge.apk` |
+| **PenBridge** app | Android 8+ tablet | `PenBridge.apk` |
 | **PenBridge Server** | PC | `PenBridge-Server-windows-amd64.exe` (Windows 10 1809+ / 11), `PenBridge-Server-linux-amd64` |
 
 The server is a single executable. On Linux it needs access to `/dev/uinput`.
@@ -23,7 +25,10 @@ The server is a single executable. On Linux it needs access to `/dev/uinput`.
 
 ---
 
-## 1. What already exists (research) and what PenBridge takes from each
+## 1. Features
+
+<details>
+<summary>Comparison with other virtual tablets</summary>
 
 | Solution | Type | Strengths | Limitations |
 |---|---|---|---|
@@ -35,7 +40,7 @@ The server is a single executable. On Linux it needs access to `/dev/uinput`.
 | **GfxTablet** | open source | simple, UDP, pressure | Linux only, no longer maintained |
 | **XorgTablet** | open source | UDP | X.org only, needs a dedicated driver, old |
 
-What PenBridge combines:
+</details>
 
 - **Native Windows Ink pen, no driver needed** (the same `InjectSyntheticPointerInput` API Weylus uses on Windows): 1024 pressure levels, tilt, side button, eraser, hover. Works in Photoshop, Krita, Clip Studio Paint, Blender, OneNote and other apps that use Windows Ink.
 - **Virtual Wacom tablet on Linux** via uinput (like ZestPen/Weylus/GfxTablet), on X11 and Wayland.
@@ -89,6 +94,8 @@ What PenBridge combines:
 ```bash
 chmod +x PenBridge-Server-linux-amd64
 ```
+
+On ARM64 Linux, substitute `arm64` for `amd64`. To test USB before granting access to `/dev/uinput`, install adb and run `./PenBridge-Server-linux-amd64 -local-only -dry-run`. Tap **Collega via USB** and touch the pen to the screen. The terminal should show `contact=true`. Press Ctrl+C to stop the test.
 
 Permanent permission to create the virtual tablet:
 
@@ -168,7 +175,7 @@ For USB, install `adb` (package `android-tools-adb` or `android-tools`).
 | The PIN is asked again | Pair again after upgrading from versions that stored tokens by name, if the IP address or port changes, or after using `-reset-pairing`. |
 | No pressure | Check the app's Windows Ink setting (table above) and that *Uscita sul PC* (PC output) is set to *Penna* (pen). |
 | Strokes stutter on Wi-Fi | Use 5 GHz or, better, USB. The *ping* in the top bar should stay below 10 ms. |
-| "UDP bloccato: passo a TCP" (UDP blocked: switching to TCP) | The firewall blocks UDP. It still works, but is a bit less smooth on Wi-Fi. Allow PenBridge in the firewall. |
+| "UDP non disponibile, passo a TCP" (UDP blocked: switching to TCP) | The firewall may be blocking UDP. It still works, but is a bit less smooth on Wi-Fi. Allow PenBridge in the firewall. |
 | Linux: `cannot open /dev/uinput` | See the udev rule in the Installation section. |
 | Linux: the tablet covers all monitors | On GNOME/KDE you can map "PenBridge Pen" to one monitor in the tablet settings, or pick the monitor in the app. |
 
@@ -191,25 +198,18 @@ Server options (`PenBridge-Server -h`):
 
 ## 6. Building from source
 
-**Server** (Go 1.26+):
+From the repository root, use GNU Make, Go 1.26+, JDK 17 and Android SDK 35. Go race checks also require a C compiler and cgo.
 
 ```bash
-cd server && go test ./... && GOOS=windows GOARCH=amd64 go build -ldflags="-s -w" -o PenBridge-Server.exe .
+make check
+make build
 ```
 
-**App** (Android Studio, or JDK 17+ and Android SDK 35):
+`make check` runs Go checks, Robolectric tests, connection tests with the Go server in dry-run mode and Android lint. `make build` writes the APK and all four server binaries to `dist/`.
 
-```bash
-cd android && ./gradlew assembleRelease
-```
+To work on one component, run `make check-server`, `make check-android`, `make build-server` or `make build-android`. Without Make, run `go test ./...` from `server/` and `./gradlew assembleRelease` from `android/`.
 
-The APK is created in `android/app/build/outputs/apk/release/`. Without the `PENBRIDGE_KEYSTORE*` variables it is signed with the debug key.
-
-App tests: unit tests, S Pen event simulation with Robolectric, and an end-to-end test against the real Go server.
-
-```bash
-cd server && go build -o /tmp/pbserver . && cd ../android && PENBRIDGE_SERVER_BIN=/tmp/pbserver ./gradlew testDebugUnitTest
-```
+**Android signing.** Automated builds use a debug key that can change. If Android refuses an update, record your settings before uninstalling the previous app. Uninstalling clears saved pairings too. The [developer guide](docs/architecture.md) covers testing and release signing.
 
 ## 7. How it works
 
