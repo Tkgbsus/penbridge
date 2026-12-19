@@ -27,6 +27,7 @@ type Config struct {
 	Port       int
 	Name       string
 	RequirePIN bool
+	LocalOnly  bool
 	Verbose    bool
 }
 
@@ -85,26 +86,32 @@ func New(cfg Config, inj inject.Injector, store *Store, logger *log.Logger) *Ser
 
 // Start opens all sockets and starts serving in background goroutines.
 func (s *Server) Start() error {
+	host := ""
+	if s.cfg.LocalOnly {
+		host = "127.0.0.1"
+	}
 	var err error
-	s.tcpLn, err = net.Listen("tcp", fmt.Sprintf(":%d", s.cfg.Port))
+	s.tcpLn, err = net.Listen("tcp", fmt.Sprintf("%s:%d", host, s.cfg.Port))
 	if err != nil {
 		return fmt.Errorf("porta TCP %d occupata? %w", s.cfg.Port, err)
 	}
-	s.udp, err = net.ListenUDP("udp", &net.UDPAddr{Port: s.cfg.Port})
-	if err != nil {
-		s.tcpLn.Close()
-		return fmt.Errorf("porta UDP %d occupata? %w", s.cfg.Port, err)
-	}
-	s.udp.SetReadBuffer(1 << 20)
-	s.disc, err = net.ListenUDP("udp4", &net.UDPAddr{Port: protocol.DiscoveryPort})
-	if err != nil {
-		s.log.Printf("Avviso: ricerca automatica non disponibile (porta %d): %v", protocol.DiscoveryPort, err)
-	} else {
-		go s.discoveryLoop()
+	if !s.cfg.LocalOnly {
+		s.udp, err = net.ListenUDP("udp", &net.UDPAddr{Port: s.cfg.Port})
+		if err != nil {
+			s.tcpLn.Close()
+			return fmt.Errorf("porta UDP %d occupata? %w", s.cfg.Port, err)
+		}
+		s.udp.SetReadBuffer(1 << 20)
+		s.disc, err = net.ListenUDP("udp4", &net.UDPAddr{Port: protocol.DiscoveryPort})
+		if err != nil {
+			s.log.Printf("Avviso: ricerca automatica non disponibile (porta %d): %v", protocol.DiscoveryPort, err)
+		} else {
+			go s.discoveryLoop()
+		}
+		go s.udpLoop()
 	}
 	go s.injectLoop()
 	go s.acceptLoop()
-	go s.udpLoop()
 	return nil
 }
 
@@ -391,8 +398,11 @@ func (s *Server) handleConn(c net.Conn) {
 	c.SetReadDeadline(time.Time{})
 	w := protocol.Welcome{
 		V: protocol.Version, Session: ss.id, Name: s.cfg.Name, OS: runtime.GOOS,
-		Backend: s.inj.Name(), UDPPort: s.cfg.Port, Token: token,
+		Backend: s.inj.Name(), Token: token,
 		Monitors: ss.monitors, Caps: s.inj.Caps(),
+	}
+	if !loop {
+		w.UDPPort = s.cfg.Port
 	}
 	if err := ss.send(protocol.MsgWelcome, w); err != nil {
 		ss.close()
