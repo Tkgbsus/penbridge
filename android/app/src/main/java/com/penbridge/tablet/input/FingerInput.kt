@@ -70,6 +70,7 @@ internal class FingerInput(metrics: DisplayMetrics, private val active: RectF) {
     }
 
     fun release(sink: PenSurface.Sink?) {
+        if (!gesture.active) return
         if (gesture.sentTouch) sink?.onTouch(emptyList())
         slots.fill(-1)
         gesture.reset()
@@ -99,6 +100,7 @@ internal class FingerInput(metrics: DisplayMetrics, private val active: RectF) {
         if (!g.rejected && (palm || canceledFlag || penNear || action == MotionEvent.ACTION_CANCEL)) {
             g.rejected = true
             if (g.sentTouch) sink?.onTouch(emptyList())
+            slots.fill(-1)
             g.sentTouch = false
         }
         val ended = action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL

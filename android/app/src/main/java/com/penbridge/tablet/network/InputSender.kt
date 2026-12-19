@@ -32,6 +32,9 @@ internal class InputSender(
     private val udpEnabled = AtomicBoolean(udp != null)
     private val thread = Thread(::run, "pb-send")
     @Volatile private var udpSent = 0L
+    // Both acknowledgement counters are owned by the TCP reader.
+    private var lastReceived = 0L
+    private var sentAtProgress = 0L
 
     val usingUdp get() = udpEnabled.get()
 
@@ -49,7 +52,14 @@ internal class InputSender(
     }
 
     fun acknowledgeUdp(received: Long) {
-        if (received == 0L && udpSent >= 30) disableUdp()
+        if (!usingUdp) return
+        val sent = udpSent
+        if (received > lastReceived) {
+            lastReceived = received
+            sentAtProgress = sent
+        } else if (sent - sentAtProgress >= 30) {
+            disableUdp()
+        }
     }
 
     private fun disableUdp() {

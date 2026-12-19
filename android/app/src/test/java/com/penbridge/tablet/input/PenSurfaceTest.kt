@@ -265,6 +265,23 @@ class PenSurfaceTest {
     }
 
     @Test
+    fun hoverImmediatelyReleasesStationaryFingersEvenWithPenPreviewOff() {
+        idle(1000)
+        surface.fingers.fingerMode = "touch"
+        surface.hoverEnabled = false
+        val finger = Triple(1, MotionEvent.TOOL_TYPE_FINGER, floatArrayOf(200f, 300f, 1f))
+        val ts = InputDevice.SOURCE_TOUCHSCREEN
+        surface.dispatchTouchEvent(ev(MotionEvent.ACTION_DOWN, listOf(finger), source = ts))
+        assertEquals(1, touches.single().size)
+        surface.dispatchGenericMotionEvent(ev(MotionEvent.ACTION_HOVER_ENTER, pen(100f, 400f)))
+        assertTrue(touches.last().isEmpty())
+        surface.dispatchGenericMotionEvent(ev(MotionEvent.ACTION_HOVER_MOVE, pen(105f, 400f)))
+        surface.dispatchTouchEvent(ev(MotionEvent.ACTION_UP, listOf(finger), source = ts))
+        assertEquals(2, touches.size)
+        assertTrue(pens.isEmpty())
+    }
+
+    @Test
     fun nativeContactsKeepDistinctSlotsWhenPointerIdsShareTheLastDigit() {
         idle(1000)
         surface.fingers.fingerMode = "touch"

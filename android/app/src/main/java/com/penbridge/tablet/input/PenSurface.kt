@@ -174,6 +174,8 @@ class PenSurface(context: Context) : View(context) {
             MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE -> {
                 removeCallbacks(leaveRunnable)
                 lastPenEventAt = SystemClock.uptimeMillis()
+                // A stationary finger may never send another MOVE after hover.
+                fingers.release(sink)
                 if (!hoverEnabled) return true
                 for (h in 0 until e.historySize) {
                     emit(
@@ -231,8 +233,10 @@ class PenSurface(context: Context) : View(context) {
                 break
             }
         }
-        if (penIndex >= 0) handlePenTouch(e, penIndex, action)
-        if (penIndex < 0 || e.pointerCount > 1) {
+        if (penIndex >= 0) {
+            fingers.release(sink)
+            handlePenTouch(e, penIndex, action)
+        } else {
             val penNear = penInRange || SystemClock.uptimeMillis() - lastPenEventAt < 500
             fingers.handle(e, penNear, sink)
         }
