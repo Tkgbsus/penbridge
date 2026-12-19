@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- Only raw TCP/UDP sockets on the local network are used; no HTTP. -->
+    <base-config cleartextTrafficPermitted="false" />
+</network-security-config>

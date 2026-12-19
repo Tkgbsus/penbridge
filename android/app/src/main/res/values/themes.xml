@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.PenBridge" parent="android:Theme.Material.NoActionBar">
+        <item name="android:colorPrimary">#4F8CFF</item>
+        <item name="android:colorPrimaryDark">#0E1013</item>
+        <item name="android:colorAccent">#4F8CFF</item>
+        <item name="android:windowBackground">#0E1013</item>
+        <item name="android:statusBarColor">#0E1013</item>
+        <item name="android:navigationBarColor">#0E1013</item>
+        <item name="android:textColorPrimary">#E8EAED</item>
+        <item name="android:textColorSecondary">#9AA0A6</item>
+    </style>
+
+    <style name="Theme.PenBridge.Fullscreen">
+        <item name="android:windowFullscreen">true</item>
+        <item name="android:windowBackground">#0B0C0E</item>
+        <!-- No window animations: the canvas appears immediately. -->
+        <item name="android:windowAnimationStyle">@null</item>
+    </style>
+</resources>
