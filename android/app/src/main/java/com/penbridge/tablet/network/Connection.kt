@@ -1,5 +1,11 @@
-package com.penbridge.tablet
+package com.penbridge.tablet.network
 
+import com.penbridge.tablet.BuildConfig
+import com.penbridge.tablet.Prefs
+import com.penbridge.tablet.protocol.Monitor
+import com.penbridge.tablet.protocol.PenSample
+import com.penbridge.tablet.protocol.Proto
+import com.penbridge.tablet.protocol.TouchPoint
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
@@ -166,14 +172,14 @@ class Connection(
                     .put("v", Proto.VERSION)
                     .put("device", deviceName())
                     .put("id", prefs.deviceId)
-                    .put("app", BuildConfigCompat.VERSION)
+                    .put("app", BuildConfig.VERSION_NAME)
                 if (token != null) hello.put("token", token)
                 if (!pin.isNullOrEmpty()) hello.put("pin", pin)
                 out.write(Proto.frame(Proto.MSG_HELLO, hello.toString().toByteArray()))
                 out.flush()
                 pin = null // only sent once
 
-                val (type, payload) = readFrame(inp)
+                val (type, payload) = Proto.readFrame(inp)
                 if (type == Proto.MSG_REJECT) {
                     val j = JSONObject(String(payload))
                     val r = j.optString("reason")
@@ -214,7 +220,7 @@ class Connection(
 
                 // Reader loop.
                 while (alive()) {
-                    val (t, p) = readFrame(inp)
+                    val (t, p) = Proto.readFrame(inp)
                     when (t) {
                         Proto.MSG_PONG -> handlePong(p, g)
                         Proto.MSG_INFO -> {
@@ -271,17 +277,6 @@ class Connection(
             caps.optBoolean("pen", true), caps.optBoolean("touch", false),
         )
         return ParsedWelcome(w, session, j.optInt("udpPort", port))
-    }
-
-    private fun readFrame(inp: DataInputStream): Pair<Int, ByteArray> {
-        val b = ByteArray(4)
-        inp.readFully(b)
-        val n = ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN).int
-        if (n < 1 || n > (1 shl 20)) throw IOException("frame non valido")
-        val type = inp.readUnsignedByte()
-        val payload = ByteArray(n - 1)
-        inp.readFully(payload)
-        return type to payload
     }
 
     private fun handlePong(p: ByteArray, g: Int) {

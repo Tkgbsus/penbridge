@@ -157,7 +157,7 @@ func (w Wheel) Marshal() []byte {
 }
 
 func ParseWheel(b []byte) (Wheel, error) {
-	if len(b) < 5 {
+	if len(b) != 5 {
 		return Wheel{}, errors.New("short wheel payload")
 	}
 	return Wheel{
@@ -172,11 +172,17 @@ func ParseWheel(b []byte) (Wheel, error) {
 // WriteFrame writes one control frame. It performs a single Write call so
 // concurrent writers only need to serialize whole frames.
 func WriteFrame(w io.Writer, typ byte, payload []byte) error {
+	if len(payload) >= MaxFrame {
+		return fmt.Errorf("payload too large: %d bytes", len(payload))
+	}
 	buf := make([]byte, 5+len(payload))
 	binary.LittleEndian.PutUint32(buf[0:], uint32(1+len(payload)))
 	buf[4] = typ
 	copy(buf[5:], payload)
-	_, err := w.Write(buf)
+	n, err := w.Write(buf)
+	if err == nil && n != len(buf) {
+		return io.ErrShortWrite
+	}
 	return err
 }
 
@@ -256,7 +262,7 @@ func ParseStream(b []byte) (StreamHeader, []PenSample, []TouchPoint, error) {
 	body = body[1:]
 	switch h.Kind {
 	case KindPen:
-		if n > MaxPenSamples || len(body) < n*PenSampleSize {
+		if n == 0 || n > MaxPenSamples || len(body) != n*PenSampleSize {
 			return h, nil, nil, errors.New("bad pen sample count")
 		}
 		out := make([]PenSample, n)
@@ -274,7 +280,7 @@ func ParseStream(b []byte) (StreamHeader, []PenSample, []TouchPoint, error) {
 		}
 		return h, out, nil, nil
 	case KindTouch:
-		if n > MaxTouchPoints || len(body) < n*TouchPointSize {
+		if n > MaxTouchPoints || len(body) != n*TouchPointSize {
 			return h, nil, nil, errors.New("bad touch count")
 		}
 		out := make([]TouchPoint, n)

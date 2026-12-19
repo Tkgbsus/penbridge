@@ -1,8 +1,10 @@
-package com.penbridge.tablet
+package com.penbridge.tablet.protocol
 
+import java.io.DataInputStream
+import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import kotlin.math.pow
+
 
 /** Wire protocol constants; must match server/protocol/protocol.go. */
 object Proto {
@@ -43,8 +45,20 @@ object Proto {
     const val PEN_SAMPLE = 12
     const val TOUCH_POINT = 5
     const val MAX_PEN_SAMPLES = 64
+    const val MAX_TOUCH_POINTS = 10
+    const val MAX_FRAME = 1 shl 20
+
+    fun readFrame(input: DataInputStream): Pair<Int, ByteArray> {
+        val n = Integer.reverseBytes(input.readInt())
+        if (n !in 1..MAX_FRAME) throw IOException("Frame non valido")
+        val type = input.readUnsignedByte()
+        val payload = ByteArray(n - 1)
+        input.readFully(payload)
+        return type to payload
+    }
 
     fun frame(type: Int, payload: ByteArray): ByteArray {
+        require(payload.size < MAX_FRAME)
         val b = ByteBuffer.allocate(5 + payload.size).order(ByteOrder.LITTLE_ENDIAN)
         b.putInt(1 + payload.size)
         b.put(type.toByte())
@@ -58,6 +72,7 @@ object Proto {
     }
 
     fun penPacket(session: Int, seq: Int, samples: List<PenSample>): ByteArray {
+        require(samples.isNotEmpty())
         val n = samples.size.coerceAtMost(MAX_PEN_SAMPLES)
         val b = ByteBuffer.allocate(HEADER + 1 + n * PEN_SAMPLE).order(ByteOrder.LITTLE_ENDIAN)
         header(b, KIND_PEN, session, seq)
@@ -78,7 +93,7 @@ object Proto {
     }
 
     fun touchPacket(session: Int, seq: Int, points: List<TouchPoint>): ByteArray {
-        val n = points.size.coerceAtMost(10)
+        val n = points.size.coerceAtMost(MAX_TOUCH_POINTS)
         val b = ByteBuffer.allocate(HEADER + 1 + n * TOUCH_POINT).order(ByteOrder.LITTLE_ENDIAN)
         header(b, KIND_TOUCH, session, seq)
         b.put(n.toByte())
@@ -115,59 +130,3 @@ class PenSample(
 }
 
 class TouchPoint(@JvmField val id: Int, @JvmField val x: Int, @JvmField val y: Int)
-
-/**
- * Maps raw stylus pressure (0..1) to output pressure (0..1):
- * dead zone [inMin], saturation [inMax], gamma curve, minimum output [outMin].
- */
-class PressureCurve(val gamma: Float, val inMin: Float, val inMax: Float, val outMin: Float) {
-    fun map(raw: Float): Float {
-        val t = ((raw - inMin) / (inMax - inMin).coerceAtLeast(0.01f)).coerceIn(0f, 1f)
-        val c = if (gamma == 1f) t else t.pow(gamma)
-        return outMin + (1f - outMin) * c
-    }
-
-    companion object {
-        /** softness -100 (firm, gamma 3) .. +100 (soft, gamma 1/3). */
-        fun gammaFor(softness: Int): Float = 3f.pow(-softness / 100f)
-
-        fun fromSettings(softness: Int, inMin: Float, inMax: Float, outMin: Float) =
-            PressureCurve(gammaFor(softness), inMin, inMax.coerceAtLeast(inMin + 0.05f), outMin)
-    }
-}
-
-/**
- * One Euro filter (Casiez et al.): strong smoothing when the pen moves slowly,
- * almost none when it moves fast, so it reduces jitter without adding lag to
- * quick strokes.
- */
-class OneEuroFilter(private val minCutoff: Double, private val beta: Double, private val dCutoff: Double = 1.0) {
-    private var xPrev = 0.0
-    private var dxPrev = 0.0
-    private var tPrev = -1L
-
-    private fun alpha(cutoff: Double, dt: Double): Double {
-        val tau = 1.0 / (2 * Math.PI * cutoff)
-        return 1.0 / (1.0 + tau / dt)
-    }
-
-    fun reset() {
-        tPrev = -1
-    }
-
-    fun filter(x: Double, tNanos: Long): Double {
-        if (tPrev < 0) {
-            tPrev = tNanos; xPrev = x; dxPrev = 0.0
-            return x
-        }
-        val dt = ((tNanos - tPrev) / 1e9).coerceAtLeast(1e-4)
-        tPrev = tNanos
-        val dx = (x - xPrev) / dt
-        val aD = alpha(dCutoff, dt)
-        dxPrev += aD * (dx - dxPrev)
-        val cutoff = minCutoff + beta * kotlin.math.abs(dxPrev)
-        val a = alpha(cutoff, dt)
-        xPrev += a * (x - xPrev)
-        return xPrev
-    }
-}

@@ -223,7 +223,7 @@ PenSurface  --samples-->  queue  -->  sender thread  ==UDP/TCP==>  session --> i
 - TCP control channel on port 47800: handshake, PIN/token, configuration, keys, wheel, ping.
 - Pen stream on UDP port 47800, or inside the TCP connection over USB. Each sample takes 12 bytes: state, 16-bit normalized x/y, 16-bit pressure, X/Y tilt, time.
 - Automatic discovery: UDP broadcast on port 47801.
-- Details in `server/protocol/protocol.go` and `android/app/src/main/java/com/penbridge/tablet/Proto.kt`.
+- Details in `server/protocol/protocol.go` and `android/app/src/main/java/com/penbridge/tablet/protocol/Proto.kt`.
 
 ## Current limitations
 

@@ -1,5 +1,8 @@
-package com.penbridge.tablet
+package com.penbridge.tablet.input
 
+import com.penbridge.tablet.protocol.PenSample
+import com.penbridge.tablet.protocol.Proto
+import com.penbridge.tablet.protocol.TouchPoint
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas

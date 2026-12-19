@@ -7,6 +7,12 @@ android {
     namespace = "com.penbridge.tablet"
     compileSdk = 35
 
+    buildFeatures { buildConfig = true }
+
+    // Both sides of the protocol test against the same bytes. Only unit tests
+    // see these files, so they are excluded from the APK.
+    sourceSets.getByName("test").resources.srcDir(rootProject.file("../server/protocol/testdata"))
+
     defaultConfig {
         applicationId = "com.penbridge.tablet"
         minSdk = 26

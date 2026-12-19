@@ -83,9 +83,6 @@ func (ss *session) handleStream(pkt []byte, viaUDP bool) {
 	t := ss.target
 	switch h.Kind {
 	case protocol.KindPen:
-		if len(pens) == 0 {
-			return
-		}
 		states := make([]inject.PenState, len(pens))
 		for i, p := range pens {
 			x, y := toDesktop(p.X, p.Y, t)

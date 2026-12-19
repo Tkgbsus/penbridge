@@ -1,5 +1,8 @@
-package com.penbridge.tablet
+package com.penbridge.tablet.network
 
+import com.penbridge.tablet.Prefs
+import com.penbridge.tablet.protocol.PenSample
+import com.penbridge.tablet.protocol.Proto
 import android.os.Looper
 import org.robolectric.RuntimeEnvironment
 import org.junit.After

@@ -1,5 +1,10 @@
 package com.penbridge.tablet
 
+import com.penbridge.tablet.input.PenSurface
+import com.penbridge.tablet.network.Connection
+import com.penbridge.tablet.protocol.PenSample
+import com.penbridge.tablet.protocol.Proto
+import com.penbridge.tablet.protocol.TouchPoint
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context

@@ -217,7 +217,7 @@ PenSurface  --campioni-->  coda  -->  thread invio  ==UDP/TCP==>  sessione --> t
 - Canale di controllo TCP 47800: handshake, PIN/token, configurazione, tasti, rotella, ping.
 - Flusso della penna su UDP 47800, oppure dentro il TCP su USB. Ogni campione occupa 12 byte: stato, x/y normalizzate a 16 bit, pressione a 16 bit, inclinazione X/Y, tempo.
 - Ricerca automatica: broadcast UDP sulla porta 47801.
-- Dettagli in `server/protocol/protocol.go` e `android/app/src/main/java/com/penbridge/tablet/Proto.kt`.
+- Dettagli in `server/protocol/protocol.go` e `android/app/src/main/java/com/penbridge/tablet/protocol/Proto.kt`.
 
 ## Limiti attuali
 

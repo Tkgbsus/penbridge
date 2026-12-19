@@ -1,5 +1,8 @@
-package com.penbridge.tablet
+package com.penbridge.tablet.input
 
+import com.penbridge.tablet.protocol.PenSample
+import com.penbridge.tablet.protocol.Proto
+import com.penbridge.tablet.protocol.TouchPoint
 import android.os.Looper
 import android.os.SystemClock
 import android.view.InputDevice

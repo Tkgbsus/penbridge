@@ -1,9 +1,11 @@
 package com.penbridge.tablet
 
+import com.penbridge.tablet.input.PressureCurve
+import com.penbridge.tablet.protocol.Monitor
+import com.penbridge.tablet.protocol.Proto
 import android.content.Context
 import android.content.SharedPreferences
 import org.json.JSONArray
-import org.json.JSONObject
 import java.util.UUID
 
 /** All user settings, stored in SharedPreferences. */
@@ -31,10 +33,23 @@ class Prefs(context: Context) {
             return id
         }
 
+    private companion object {
+        const val PAIRING_PREFIX = "pairing_"
+        val connectionKeys = setOf("deviceId", "lastHost", "lastName", "lastPort", "lastMonitors", "firstRunDone")
+    }
+
+    fun resetSettings() {
+        val editor = sp.edit()
+        for (key in sp.all.keys) {
+            if (key !in connectionKeys && !key.startsWith(PAIRING_PREFIX)) editor.remove(key)
+        }
+        editor.apply()
+    }
+
     // Discovery names are supplied by the peer. Never look up credentials by
     // display name, including the legacy token_* entries used by older builds.
-    fun tokenFor(ip: String, port: Int): String? = sp.getString("pairing_[$ip]:$port", null)
-    fun setToken(ip: String, port: Int, token: String) = putStr("pairing_[$ip]:$port", token)
+    fun tokenFor(ip: String, port: Int): String? = sp.getString("$PAIRING_PREFIX[$ip]:$port", null)
+    fun setToken(ip: String, port: Int, token: String) = putStr("$PAIRING_PREFIX[$ip]:$port", token)
 
     // ---- Last connection ----
     var lastHost: String
@@ -195,16 +210,4 @@ class Prefs(context: Context) {
     var firstRunDone: Boolean
         get() = bool("firstRunDone", false)
         set(v) = putBool("firstRunDone", v)
-}
-
-data class Monitor(val name: String, val x: Int, val y: Int, val w: Int, val h: Int, val primary: Boolean) {
-    fun toJson(): JSONObject = JSONObject().put("name", name).put("x", x).put("y", y)
-        .put("w", w).put("h", h).put("primary", primary)
-
-    companion object {
-        fun fromJson(o: JSONObject) = Monitor(
-            o.optString("name"), o.optInt("x"), o.optInt("y"),
-            o.optInt("w", 1920), o.optInt("h", 1080), o.optBoolean("primary")
-        )
-    }
 }
