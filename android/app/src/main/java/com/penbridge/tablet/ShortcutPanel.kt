@@ -30,7 +30,7 @@ class ShortcutPanel(
         setPadding(p, p, p, p)
     }
     private var items: List<Shortcut> = emptyList()
-    private val toggled = HashSet<Int>()
+    private val active = HashSet<Int>()
     private val buttons = ArrayList<TextView>()
     var editMode = false
         private set
@@ -43,30 +43,31 @@ class ShortcutPanel(
     }
 
     fun setShortcuts(list: List<Shortcut>) {
-        items = list
-        toggled.clear()
+        releaseAll()
+        // The editor mutates its list in place. Keep the keys we actually pressed.
+        items = list.toList()
         rebuild()
     }
 
     /** Releases toggles/holds (e.g. when the activity stops). */
     fun releaseAll() {
-        for (i in toggled.toList()) {
+        for (i in active.toList()) {
             onAction(items[i], "up")
         }
-        toggled.clear()
+        active.clear()
         refreshStates()
     }
 
     fun setToggled(keys: String, on: Boolean) {
         val i = items.indexOfFirst { it.keys == keys }
         if (i < 0) return
-        if (on) toggled.add(i) else toggled.remove(i)
+        if (on) active.add(i) else active.remove(i)
         refreshStates()
     }
 
     private fun refreshStates() {
         buttons.forEachIndexed { i, b ->
-            val on = i in toggled
+            val on = i in active
             b.background = Ui.rounded(context, if (on) Ui.ACCENT else Ui.CARD, 10, if (on) null else Ui.LINE)
             b.setTextColor(if (on) Color.WHITE else Ui.TEXT)
         }
@@ -97,6 +98,7 @@ class ShortcutPanel(
             setTextColor(Ui.SUB)
             background = Ui.ripple(c, Color.rgb(16, 18, 22), 10, Ui.LINE)
             setOnClickListener {
+                if (!editMode) releaseAll()
                 editMode = !editMode
                 rebuild()
             }
@@ -129,7 +131,7 @@ class ShortcutPanel(
                 if (s.mode == "hold") {
                     // Don't let the scroll view steal a held key (e.g. Space while panning).
                     v.parent.requestDisallowInterceptTouchEvent(true)
-                    onAction(s, "down")
+                    if (active.add(i)) onAction(s, "down")
                 }
             }
             MotionEvent.ACTION_UP -> {
@@ -139,9 +141,9 @@ class ShortcutPanel(
                     return true
                 }
                 when (s.mode) {
-                    "hold" -> onAction(s, "up")
+                    "hold" -> if (active.remove(i)) onAction(s, "up")
                     "toggle" -> if (inside) {
-                        val on = toggled.add(i) || run { toggled.remove(i); false }
+                        val on = active.add(i) || run { active.remove(i); false }
                         onAction(s, if (on) "down" else "up")
                     }
                     else -> if (inside) onAction(s, "tap")
@@ -149,7 +151,7 @@ class ShortcutPanel(
                 refreshStates()
             }
             MotionEvent.ACTION_CANCEL -> {
-                if (!editMode && s.mode == "hold") onAction(s, "up")
+                if (!editMode && s.mode == "hold" && active.remove(i)) onAction(s, "up")
                 refreshStates()
             }
         }
