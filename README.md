@@ -2,6 +2,8 @@
 
 *English · [Italiano](README.it.md)*
 
+> **About this project.** PenBridge is a hobby project with no ambitions. It was written entirely by an AI (Claude, by Anthropic): I simply use it, as a user. It is provided as is, without any warranty.
+
 Use a **Samsung Galaxy Tab S7 + S Pen** (or any other Android tablet with an active stylus) as a **graphics tablet for your PC**, with pressure, hover, tilt and the pen button.
 
 There are two parts:
