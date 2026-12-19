@@ -227,6 +227,8 @@ PenSurface  --campioni-->  coda  -->  thread invio  ==UDP/TCP==>  sessione --> t
 
 ## Licenza, crediti e codice di terze parti
 
+I [crediti del progetto](CONTRIBUTORS.md#crediti) descrivono i contributi di Claude e Codex.
+
 PenBridge è distribuito con licenza BSD 3-Clause: vedi [LICENSE](LICENSE).
 
 - **Non contiene codice copiato da altri progetti.** Weylus, ZestPen e GfxTablet sono stati solo studiati come riferimento, insieme alla documentazione di Microsoft, del kernel Linux e di Android.

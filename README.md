@@ -233,6 +233,8 @@ PenSurface  --samples-->  queue  -->  sender thread  ==UDP/TCP==>  session --> i
 
 ## License, credits and third-party code
 
+See the [project credits](CONTRIBUTORS.md) for the contributions of Claude and Codex.
+
 PenBridge is released under the BSD 3-Clause license: see [LICENSE](LICENSE).
 
 - **It contains no code copied from other projects.** Weylus, ZestPen and GfxTablet were only studied as references, together with the Microsoft, Linux kernel and Android documentation.
