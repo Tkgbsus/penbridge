@@ -324,6 +324,10 @@ class TabletActivity : Activity(), Connection.Listener, PenSurface.Sink {
         this.state = state
         this.stateMsg = message
         when (state) {
+            Connection.State.DISCONNECTED -> {
+                surface.releaseAll()
+                panel?.releaseAll()
+            }
             Connection.State.NEED_PIN -> askPin(message)
             Connection.State.FAILED -> showFailure(message)
             Connection.State.CONNECTED -> {
