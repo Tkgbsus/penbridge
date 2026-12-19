@@ -63,6 +63,7 @@ dependencies {
 
 // A change to the Go server must invalidate the cached integration test.
 tasks.withType<Test>().configureEach {
+    testLogging { events("passed", "skipped", "failed") }
     providers.environmentVariable("PENBRIDGE_SERVER_BIN").orNull?.let { server ->
         inputs.file(server).withPropertyName("penBridgeServer")
         environment("PENBRIDGE_SERVER_BIN", server)

@@ -25,15 +25,17 @@ jobs:
           git checkout -q --detach FETCH_HEAD
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
       - &go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: server/go.mod
+          # Only the server job writes the shared Go cache.
+          cache: ${{ github.job == 'server' }}
           cache-dependency-path: server/go.sum
       - name: Check formatting, vet and test with the race detector
         run: make check-server
       - name: Cross-compile Linux and Windows binaries
         run: make build-server
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: server
           path: dist/PenBridge-Server-*
@@ -43,7 +45,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - *checkout
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: 17
@@ -52,14 +54,14 @@ jobs:
         run: make check-android
       - name: Build APK
         run: make build-android
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: apk
           path: dist/PenBridge.apk
           if-no-files-found: error
       - name: Upload diagnostics on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: android-test-results
           path: |
