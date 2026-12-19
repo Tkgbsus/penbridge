@@ -13,6 +13,7 @@ concurrency:
 jobs:
   server:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       # This repository uses SHA-256 object IDs. Keep the plain Git checkout
       # and verify that the fallback fetched the exact triggering revision.
@@ -43,6 +44,7 @@ jobs:
 
   android:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - *checkout
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0

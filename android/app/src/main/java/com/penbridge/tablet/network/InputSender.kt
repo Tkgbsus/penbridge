@@ -32,9 +32,7 @@ internal class InputSender(
     private val udpEnabled = AtomicBoolean(udp != null)
     private val thread = Thread(::run, "pb-send")
     @Volatile private var udpSent = 0L
-    // Both acknowledgement counters are owned by the TCP reader.
-    private var lastReceived = 0L
-    private var sentAtProgress = 0L
+    private val progress = UdpProgress()
 
     val usingUdp get() = udpEnabled.get()
 
@@ -52,14 +50,7 @@ internal class InputSender(
     }
 
     fun acknowledgeUdp(received: Long) {
-        if (!usingUdp) return
-        val sent = udpSent
-        if (received > lastReceived) {
-            lastReceived = received
-            sentAtProgress = sent
-        } else if (sent - sentAtProgress >= 30) {
-            disableUdp()
-        }
+        if (usingUdp && progress.isStalled(udpSent, received)) disableUdp()
     }
 
     private fun disableUdp() {
@@ -150,5 +141,20 @@ internal class InputSender(
                 lastPing = now
             }
         }
+    }
+}
+
+/** Updated by the TCP reader on each Pong. Only measure traffic since the last
+ * increase, so occasional loss cannot permanently exhaust the threshold. */
+internal class UdpProgress {
+    private var lastReceived = 0L
+    private var sentAtProgress = 0L
+
+    fun isStalled(sent: Long, received: Long): Boolean {
+        if (received > lastReceived) {
+            lastReceived = received
+            sentAtProgress = sent
+        }
+        return sent - sentAtProgress >= 30
     }
 }

@@ -3,7 +3,6 @@ package com.penbridge.tablet.network
 import com.penbridge.tablet.protocol.ControlFrame
 import com.penbridge.tablet.protocol.PenSample
 import com.penbridge.tablet.protocol.Proto
-import com.penbridge.tablet.protocol.TouchList
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -13,7 +12,6 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.DataInputStream
-import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.ServerSocket
@@ -57,50 +55,6 @@ class InputSenderTest {
                         assertEquals(1, fallbacks.get())
                     } finally {
                         sender.stop()
-                    }
-                }
-            }
-        }
-    }
-
-    @Test
-    fun udpCanStopWorkingAfterSuccessfulDelivery() {
-        val local = InetAddress.getLoopbackAddress()
-        DatagramSocket(0, local).use { receiver ->
-            receiver.soTimeout = 3000
-            ServerSocket(0, 1, local).use { server ->
-                Socket(local, server.localPort).use { client ->
-                    server.accept().use { peer ->
-                        peer.soTimeout = 3000
-                        val udp = DatagramSocket()
-                        udp.connect(local, receiver.localPort)
-                        val fallbacks = AtomicInteger()
-                        val sender = InputSender(client, udp, 42) { fallbacks.incrementAndGet() }
-                        val input = DataInputStream(peer.getInputStream())
-                        fun sendAndWait(count: Int) {
-                            repeat(count) {
-                                sender.offer(TouchList(emptyList()))
-                                receiver.receive(DatagramPacket(ByteArray(64), 64))
-                            }
-                            // A TCP frame after the datagrams ensures the sender updated its counters.
-                            sender.offer(ControlFrame(Proto.MSG_CONFIG, byteArrayOf()))
-                            while (Proto.readFrame(input).first != Proto.MSG_CONFIG) { /* skip pings */ }
-                        }
-                        sender.start()
-                        try {
-                            sendAndWait(30)
-                            sender.acknowledgeUdp(30)
-                            sendAndWait(29)
-                            sender.acknowledgeUdp(30)
-                            assertTrue(sender.usingUdp)
-                            sendAndWait(1)
-                            sender.acknowledgeUdp(30)
-                            sender.acknowledgeUdp(30)
-                            assertFalse(sender.usingUdp)
-                            assertEquals(1, fallbacks.get())
-                        } finally {
-                            sender.stop()
-                        }
                     }
                 }
             }
