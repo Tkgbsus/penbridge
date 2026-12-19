@@ -1,5 +1,8 @@
-package com.penbridge.tablet
+package com.penbridge.tablet.input
 
+import com.penbridge.tablet.protocol.PenSample
+import com.penbridge.tablet.protocol.Proto
+import com.penbridge.tablet.protocol.TouchPoint
 import android.os.Looper
 import android.os.SystemClock
 import android.view.InputDevice
@@ -259,5 +262,40 @@ class PenSurfaceTest {
         assertEquals(0, pens.last().tiltX)
         assertEquals(30, pens.last().tiltY)
         assertTrue(pens.last().flags and Proto.PEN_TILT_VALID != 0)
+    }
+
+    @Test
+    fun hoverImmediatelyReleasesStationaryFingersEvenWithPenPreviewOff() {
+        idle(1000)
+        surface.fingers.fingerMode = "touch"
+        surface.hoverEnabled = false
+        val finger = Triple(1, MotionEvent.TOOL_TYPE_FINGER, floatArrayOf(200f, 300f, 1f))
+        val ts = InputDevice.SOURCE_TOUCHSCREEN
+        surface.dispatchTouchEvent(ev(MotionEvent.ACTION_DOWN, listOf(finger), source = ts))
+        assertEquals(1, touches.single().size)
+        surface.dispatchGenericMotionEvent(ev(MotionEvent.ACTION_HOVER_ENTER, pen(100f, 400f)))
+        assertTrue(touches.last().isEmpty())
+        surface.dispatchGenericMotionEvent(ev(MotionEvent.ACTION_HOVER_MOVE, pen(105f, 400f)))
+        surface.dispatchTouchEvent(ev(MotionEvent.ACTION_UP, listOf(finger), source = ts))
+        assertEquals(2, touches.size)
+        assertTrue(pens.isEmpty())
+    }
+
+    @Test
+    fun nativeContactsKeepDistinctSlotsWhenPointerIdsShareTheLastDigit() {
+        idle(1000)
+        surface.fingers.fingerMode = "touch"
+        val a = Triple(1, MotionEvent.TOOL_TYPE_FINGER, floatArrayOf(100f, 300f, 1f))
+        val b = Triple(11, MotionEvent.TOOL_TYPE_FINGER, floatArrayOf(800f, 500f, 1f))
+        val ts = InputDevice.SOURCE_TOUCHSCREEN
+        surface.dispatchTouchEvent(ev(MotionEvent.ACTION_DOWN, listOf(a), source = ts))
+        surface.dispatchTouchEvent(ev(pointerAction(MotionEvent.ACTION_POINTER_DOWN, 1), listOf(a, b), source = ts))
+        val ids = touches.last().map { it.id }
+        assertEquals(2, ids.distinct().size)
+        assertTrue(ids.all { it in 0 until Proto.MAX_TOUCH_POINTS })
+        surface.dispatchTouchEvent(ev(pointerAction(MotionEvent.ACTION_POINTER_UP, 0), listOf(a, b), source = ts))
+        assertEquals(ids[1], touches.last().single().id)
+        surface.dispatchTouchEvent(ev(MotionEvent.ACTION_CANCEL, listOf(b), source = ts))
+        assertTrue(touches.last().isEmpty())
     }
 }

@@ -1,5 +1,6 @@
-package com.penbridge.tablet
+package com.penbridge.tablet.network
 
+import com.penbridge.tablet.protocol.Proto
 import android.os.Handler
 import android.os.Looper
 import org.json.JSONObject

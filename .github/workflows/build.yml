@@ -3,65 +3,71 @@ on:
   push:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   server:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      # This repository uses SHA-256 object IDs, which actions/checkout
-      # cannot fetch, so check out with plain git.
-      - name: Checkout
+      # This repository uses SHA-256 object IDs. Keep the plain Git checkout
+      # and verify that the fallback fetched the exact triggering revision.
+      - &checkout
+        name: Checkout
         run: |
           git init -q --object-format=sha256 .
           git remote add origin "https://github.com/${GITHUB_REPOSITORY}"
           git fetch -q --depth 1 origin "$GITHUB_SHA" || git fetch -q --depth 1 origin "$GITHUB_REF"
           git checkout -q --detach FETCH_HEAD
-          git log --oneline -1
-      - uses: actions/setup-go@v5
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - &go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: server/go.mod
-      - name: Test
-        working-directory: server
-        run: go test ./...
-      - name: Build
-        working-directory: server
-        run: |
-          for t in windows/amd64 windows/arm64 linux/amd64 linux/arm64; do
-            os=${t%/*}; arch=${t#*/}; ext=""; [ $os = windows ] && ext=.exe
-            CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -ldflags="-s -w" -o ../dist/PenBridge-Server-$os-$arch$ext .
-          done
-      - uses: actions/upload-artifact@v4
+          # Only the server job writes the shared Go cache.
+          cache: ${{ github.job == 'server' }}
+          cache-dependency-path: server/go.sum
+      - name: Check formatting, vet and test with the race detector
+        run: make check-server
+      - name: Cross-compile Linux and Windows binaries
+        run: make build-server
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: server
-          path: dist/
+          path: dist/PenBridge-Server-*
+          if-no-files-found: error
 
   android:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      # This repository uses SHA-256 object IDs, which actions/checkout
-      # cannot fetch, so check out with plain git.
-      - name: Checkout
-        run: |
-          git init -q --object-format=sha256 .
-          git remote add origin "https://github.com/${GITHUB_REPOSITORY}"
-          git fetch -q --depth 1 origin "$GITHUB_SHA" || git fetch -q --depth 1 origin "$GITHUB_REF"
-          git checkout -q --detach FETCH_HEAD
-          git log --oneline -1
-      - uses: actions/setup-java@v4
+      - *checkout
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: 17
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: server/go.mod
-      - name: Build server for the end-to-end test
-        working-directory: server
-        run: go build -o "$RUNNER_TEMP/pbserver" .
-      - name: Test and build APK
-        working-directory: android
-        env:
-          PENBRIDGE_SERVER_BIN: ${{ runner.temp }}/pbserver
-        run: ./gradlew --no-daemon testDebugUnitTest lintDebug assembleRelease
-      - uses: actions/upload-artifact@v4
+      - *go
+      - name: Test against the Go server and run Android lint
+        run: make check-android
+      - name: Build APK
+        run: make build-android
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: apk
-          path: android/app/build/outputs/apk/release/*.apk
+          path: dist/PenBridge.apk
+          if-no-files-found: error
+      - name: Upload diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-test-results
+          path: |
+            android/app/build/test-results/testDebugUnitTest/
+            android/app/build/reports/lint-results-debug.*
+          retention-days: 7
+          if-no-files-found: ignore

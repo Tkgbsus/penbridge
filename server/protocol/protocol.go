@@ -115,7 +115,7 @@ type Welcome struct {
 }
 
 type Reject struct {
-	Reason  string `json:"reason"` // "pin", "pin-locked", "version", "busy"
+	Reason  string `json:"reason"` // "pin", "pin-locked", "version", "busy", "storage"
 	Message string `json:"message"`
 }
 
@@ -157,8 +157,8 @@ func (w Wheel) Marshal() []byte {
 }
 
 func ParseWheel(b []byte) (Wheel, error) {
-	if len(b) < 5 {
-		return Wheel{}, errors.New("short wheel payload")
+	if len(b) != 5 {
+		return Wheel{}, errors.New("invalid wheel payload size")
 	}
 	return Wheel{
 		DX:   int16(binary.LittleEndian.Uint16(b[0:])),
@@ -172,17 +172,23 @@ func ParseWheel(b []byte) (Wheel, error) {
 // WriteFrame writes one control frame. It performs a single Write call so
 // concurrent writers only need to serialize whole frames.
 func WriteFrame(w io.Writer, typ byte, payload []byte) error {
+	if len(payload) >= MaxFrame {
+		return fmt.Errorf("payload too large: %d bytes", len(payload))
+	}
 	buf := make([]byte, 5+len(payload))
 	binary.LittleEndian.PutUint32(buf[0:], uint32(1+len(payload)))
 	buf[4] = typ
 	copy(buf[5:], payload)
-	_, err := w.Write(buf)
+	n, err := w.Write(buf)
+	if err == nil && n != len(buf) {
+		return io.ErrShortWrite
+	}
 	return err
 }
 
 // ReadFrame reads one control frame.
 func ReadFrame(r io.Reader) (byte, []byte, error) {
-	var hdr [5]byte
+	var hdr [4]byte
 	if _, err := io.ReadFull(r, hdr[:]); err != nil {
 		return 0, nil, err
 	}
@@ -190,11 +196,11 @@ func ReadFrame(r io.Reader) (byte, []byte, error) {
 	if n < 1 || n > MaxFrame {
 		return 0, nil, fmt.Errorf("invalid frame length %d", n)
 	}
-	payload := make([]byte, n-1)
-	if _, err := io.ReadFull(r, payload); err != nil {
+	frame := make([]byte, n)
+	if _, err := io.ReadFull(r, frame); err != nil {
 		return 0, nil, err
 	}
-	return hdr[4], payload, nil
+	return frame[0], frame[1:], nil
 }
 
 // ---- Stream packets ----
@@ -256,7 +262,7 @@ func ParseStream(b []byte) (StreamHeader, []PenSample, []TouchPoint, error) {
 	body = body[1:]
 	switch h.Kind {
 	case KindPen:
-		if n > MaxPenSamples || len(body) < n*PenSampleSize {
+		if n == 0 || n > MaxPenSamples || len(body) != n*PenSampleSize {
 			return h, nil, nil, errors.New("bad pen sample count")
 		}
 		out := make([]PenSample, n)
@@ -274,12 +280,17 @@ func ParseStream(b []byte) (StreamHeader, []PenSample, []TouchPoint, error) {
 		}
 		return h, out, nil, nil
 	case KindTouch:
-		if n > MaxTouchPoints || len(body) < n*TouchPointSize {
+		if n > MaxTouchPoints || len(body) != n*TouchPointSize {
 			return h, nil, nil, errors.New("bad touch count")
 		}
 		out := make([]TouchPoint, n)
+		var seen [MaxTouchPoints]bool
 		for i := range out {
 			s := body[i*TouchPointSize:]
+			if s[0] >= MaxTouchPoints || seen[s[0]] {
+				return h, nil, nil, errors.New("invalid or duplicate touch slot")
+			}
+			seen[s[0]] = true
 			out[i] = TouchPoint{
 				ID: s[0],
 				X:  binary.LittleEndian.Uint16(s[1:]),

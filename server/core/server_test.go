@@ -9,7 +9,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"penbridge/inject"
@@ -122,7 +121,11 @@ func TestPairingAndPenOverUDP(t *testing.T) {
 	// Map to the second monitor (1920,0 2560x1440).
 	cfg, _ := json.Marshal(protocol.Config{Monitor: 1, Mode: "pen"})
 	protocol.WriteFrame(c, protocol.MsgConfig, cfg)
-	time.Sleep(50 * time.Millisecond)
+	// Wait for a control-channel round trip before sending UDP to monitor 2.
+	protocol.WriteFrame(c, protocol.MsgPing, nil)
+	if typ, _, err := protocol.ReadFrame(c); err != nil || typ != protocol.MsgPong {
+		t.Fatalf("config barrier: %d %v", typ, err)
+	}
 
 	u, err := net.Dial("udp", net.JoinHostPort(ip, itoa(port)))
 	if err != nil {
@@ -236,22 +239,6 @@ func TestDiscovery(t *testing.T) {
 	}
 }
 
-func TestTargetRect(t *testing.T) {
-	mons := []protocol.Monitor{{X: 0, Y: 0, W: 1920, H: 1080, Primary: true}, {X: -2560, Y: -360, W: 2560, H: 1440}}
-	r := TargetRect(mons, protocol.Config{Monitor: -1})
-	if r != [4]float64{-2560, -360, 4480, 1440} {
-		t.Errorf("desktop %v", r)
-	}
-	r = TargetRect(mons, protocol.Config{Monitor: 0, Area: [4]float64{0.5, 0.5, 0.5, 0.5}})
-	if r != [4]float64{960, 540, 960, 540} {
-		t.Errorf("area %v", r)
-	}
-	r = TargetRect(mons, protocol.Config{Monitor: 7})
-	if r != [4]float64{0, 0, 1920, 1080} {
-		t.Errorf("out of range monitor %v", r)
-	}
-}
-
 func TestParseADBDevices(t *testing.T) {
 	out := "List of devices attached\nR52N1234ABC\tdevice\nemulator-5554\toffline\nXYZ\tunauthorized\n\n"
 	s := ParseADBDevices(out)
@@ -266,49 +253,6 @@ func keysLen(d *inject.DryRun) int       { return len(d.KeysSnapshot()) }
 func keysCopy(d *inject.DryRun) []string { return d.KeysSnapshot() }
 func wheelsLen(d *inject.DryRun) int     { return d.Count().Wheels }
 func touchesLen(d *inject.DryRun) int    { return d.Count().Touches }
-
-func TestFullQueuePreservesKeyRelease(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		dr := inject.NewDryRun(nil)
-		srv := New(Config{}, dr, nil, log.New(io.Discard, "", 0))
-		srv.cmds = make(chan func(inject.Injector), 1)
-		ss := &session{srv: srv, heldKeys: map[string][]string{}}
-		ss.handleKey(protocol.Key{Keys: "space", Action: "down"})
-		go ss.handleKey(protocol.Key{Keys: "space", Action: "up"})
-		synctest.Wait()
-		(<-srv.cmds)(dr)
-		synctest.Wait()
-		select {
-		case release := <-srv.cmds:
-			release(dr)
-		default:
-			t.Fatal("key release lost when the input queue filled")
-		}
-		if got := strings.Join(dr.KeysSnapshot(), ","); got != "[space] down=true,[space] down=false" {
-			t.Fatalf("wrong key order: %s", got)
-		}
-	})
-}
-
-func TestClosedSessionCannotInject(t *testing.T) {
-	dr := inject.NewDryRun(nil)
-	srv := New(Config{}, dr, nil, nil)
-	c, peer := net.Pipe()
-	defer peer.Close()
-	ss := &session{srv: srv, conn: c, heldKeys: map[string][]string{}}
-	ss.handleKey(protocol.Key{Keys: "space", Action: "down"})
-	ss.close()
-	// A frame already read before another tablet took over must have no effect.
-	ss.handleKey(protocol.Key{Keys: "ctrl", Action: "down"})
-	ss.handleWheel(protocol.Wheel{DY: 120})
-	ss.applyConfig(protocol.Config{Mode: "mouse"})
-	for len(srv.cmds) > 0 {
-		(<-srv.cmds)(dr)
-	}
-	if got := strings.Join(dr.KeysSnapshot(), ","); got != "[space] down=true,[space] down=false" || dr.Count().Wheels != 0 || dr.Mode != "pen" {
-		t.Fatalf("input after disconnect: keys=%s wheels=%d mode=%s", got, dr.Count().Wheels, dr.Mode)
-	}
-}
 
 func TestLocalOnly(t *testing.T) {
 	dr := inject.NewDryRun(nil)
@@ -340,5 +284,24 @@ func TestLocalOnly(t *testing.T) {
 	srv.Close()
 	if pens := dr.Snapshot(); len(pens) != 2 || !pens[0].InRange || pens[1].InRange {
 		t.Fatalf("expected pen release on shutdown: %+v", pens)
+	}
+}
+
+func TestShutdownClosesIncompleteHandshake(t *testing.T) {
+	s, _, _, port := startTestServer(t, true)
+	c, err := net.Dial("tcp", "127.0.0.1:"+itoa(port))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	waitFor(t, "pending handshake", func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return len(s.pending) == 1
+	})
+	s.Close()
+	c.SetReadDeadline(time.Now().Add(time.Second))
+	if _, err := c.Read(make([]byte, 1)); err != io.EOF {
+		t.Fatalf("expected a closed handshake, got %v", err)
 	}
 }

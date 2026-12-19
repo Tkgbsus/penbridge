@@ -153,11 +153,7 @@ class SettingsActivity : Activity() {
         root.addView(Ui.button(c, "Ripristina impostazioni predefinite") {
             AlertDialog.Builder(this).setMessage("Ripristinare tutte le impostazioni? (le associazioni con i PC restano)")
                 .setPositiveButton("Ripristina") { _, _ ->
-                    val keep = listOf("deviceId", "lastHost", "lastName", "lastPort", "lastMonitors", "firstRunDone")
-                    val sp = getSharedPreferences("penbridge", Context.MODE_PRIVATE)
-                    val e = sp.edit()
-                    sp.all.keys.filter { it !in keep && !it.startsWith("token_") }.forEach { e.remove(it) }
-                    e.apply()
+                    prefs.resetSettings()
                     build()
                 }
                 .setNegativeButton("Annulla", null).show()
@@ -165,7 +161,7 @@ class SettingsActivity : Activity() {
         root.addView(Ui.spacer(c, 8))
         root.addView(Ui.button(c, "Licenze open source") { showLicenses() })
         root.addView(Ui.spacer(c, 12))
-        root.addView(Ui.text(c, "PenBridge ${BuildConfigCompat.VERSION} · licenza BSD 3-Clause", 12f, Ui.SUB).apply { gravity = Gravity.CENTER })
+        root.addView(Ui.text(c, "PenBridge ${BuildConfig.VERSION_NAME} · licenza BSD 3-Clause", 12f, Ui.SUB).apply { gravity = Gravity.CENTER })
     }
 
     /** Licenses of PenBridge and of the third-party code inside the APK (assets/licenses.txt). */

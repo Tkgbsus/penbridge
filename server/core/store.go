@@ -4,43 +4,54 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"maps"
 	"math/big"
 	"os"
 	"path/filepath"
 	"sync"
 )
 
-// Store persists the pairing PIN and the tokens of trusted tablets.
+// Store publishes a new pairing state only after the file has been replaced.
 type Store struct {
-	mu      sync.Mutex
-	path    string
+	mu   sync.Mutex
+	path string
+	data pairingData
+}
+
+// Keep the original server.json schema independent of runtime state.
+type pairingData struct {
 	PIN     string            `json:"pin"`
-	Trusted map[string]string `json:"trusted"` // device id -> token
+	Trusted map[string]string `json:"trusted"`
 }
 
 func OpenStore(path string) (*Store, error) {
 	if path == "" {
 		dir, err := os.UserConfigDir()
 		if err != nil {
-			dir = "."
+			return nil, err
 		}
 		path = filepath.Join(dir, "PenBridge", "server.json")
 	}
-	s := &Store{path: path, Trusted: map[string]string{}}
-	if b, err := os.ReadFile(path); err == nil {
-		if err := json.Unmarshal(b, s); err != nil {
+	s := &Store{path: path}
+	b, err := os.ReadFile(path)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		if err := s.ResetPairings(); err != nil {
+			return nil, err
+		}
+	case err != nil:
+		return nil, err
+	default:
+		if err := json.Unmarshal(b, &s.data); err != nil {
 			return nil, fmt.Errorf("corrupt %s: %w", path, err)
 		}
-		if s.Trusted == nil {
-			s.Trusted = map[string]string{}
+		if len(s.data.PIN) != 4 {
+			return nil, fmt.Errorf("corrupt %s: invalid PIN", path)
 		}
-	}
-	if len(s.PIN) != 4 {
-		n, _ := rand.Int(rand.Reader, big.NewInt(10000))
-		s.PIN = fmt.Sprintf("%04d", n.Int64())
-		if err := s.save(); err != nil {
-			return nil, err
+		if s.data.Trusted == nil {
+			s.data.Trusted = make(map[string]string)
 		}
 	}
 	return s, nil
@@ -48,48 +59,66 @@ func OpenStore(path string) (*Store, error) {
 
 func (s *Store) Path() string { return s.path }
 
-func (s *Store) save() error {
-	if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
+// commit requires s.mu. A unique temporary file in the same directory keeps
+// the previous credentials intact if writing or renaming fails.
+func (s *Store) commit(next pairingData) error {
+	dir := filepath.Dir(s.path)
+	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
 	}
-	b, _ := json.MarshalIndent(s, "", "  ")
-	tmp := s.path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+	f, err := os.CreateTemp(dir, ".penbridge-*")
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, s.path)
+	defer os.Remove(f.Name())
+	enc := json.NewEncoder(f)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(next); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(f.Name(), s.path); err != nil {
+		return err
+	}
+	s.data = next
+	return nil
 }
 
 func (s *Store) IsTrusted(id, token string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	t, ok := s.Trusted[id]
-	return ok && token != "" && t == token
+	return token != "" && s.data.Trusted[id] == token
 }
 
-// Trust issues a new token for a device and persists it.
 func (s *Store) Trust(id string) (string, error) {
 	b := make([]byte, 16)
 	rand.Read(b)
-	tok := hex.EncodeToString(b)
+	token := hex.EncodeToString(b)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.Trusted[id] = tok
-	return tok, s.save()
+	next := pairingData{PIN: s.data.PIN, Trusted: maps.Clone(s.data.Trusted)}
+	next.Trusted[id] = token
+	if err := s.commit(next); err != nil {
+		return "", err
+	}
+	return token, nil
 }
 
 func (s *Store) CurrentPIN() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.PIN
+	return s.data.PIN
 }
 
-// ResetPairings forgets every tablet and picks a new PIN.
 func (s *Store) ResetPairings() error {
+	n, err := rand.Int(rand.Reader, big.NewInt(10000))
+	if err != nil {
+		return err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.Trusted = map[string]string{}
-	n, _ := rand.Int(rand.Reader, big.NewInt(10000))
-	s.PIN = fmt.Sprintf("%04d", n.Int64())
-	return s.save()
+	return s.commit(pairingData{PIN: fmt.Sprintf("%04d", n.Int64()), Trusted: make(map[string]string)})
 }

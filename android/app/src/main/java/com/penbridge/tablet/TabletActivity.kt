@@ -1,5 +1,10 @@
 package com.penbridge.tablet
 
+import com.penbridge.tablet.input.PenSurface
+import com.penbridge.tablet.network.Connection
+import com.penbridge.tablet.protocol.PenSample
+import com.penbridge.tablet.protocol.Proto
+import com.penbridge.tablet.protocol.TouchPoint
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
@@ -169,18 +174,18 @@ class TabletActivity : Activity(), Connection.Listener, PenSurface.Sink {
         surface.curve = prefs.pressureCurve()
         surface.hoverEnabled = prefs.hover
         surface.sideButton = prefs.sideButton
-        surface.fingerMode = prefs.fingerMode
+        surface.fingers.fingerMode = prefs.fingerMode
         surface.ghostInk = prefs.ghostInk
         surface.showCursor = prefs.showCursor
         surface.smoothing = prefs.smoothing
-        surface.twoFingerTap = prefs.twoFingerTap
-        surface.threeFingerTap = prefs.threeFingerTap
-        surface.zoomMods = when (prefs.zoomModifier) {
+        surface.fingers.twoFingerTap = prefs.twoFingerTap
+        surface.fingers.threeFingerTap = prefs.threeFingerTap
+        surface.fingers.zoomMods = when (prefs.zoomModifier) {
             "alt" -> Proto.MOD_ALT
             "none" -> 0
             else -> Proto.MOD_CTRL
         }
-        surface.scrollSpeed = prefs.scrollSpeed / 100f
+        surface.fingers.scrollSpeed = prefs.scrollSpeed / 100f
 
         // Layout: [panel] [surface] [panel]
         body.removeAllViews()
