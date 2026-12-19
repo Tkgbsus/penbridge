@@ -2,7 +2,7 @@
 
 *[English](README.md) · Italiano*
 
-> **Su questo progetto.** PenBridge è un progetto senza nessuna pretesa. È stato scritto interamente da un'intelligenza artificiale (Claude, di Anthropic): io lo uso semplicemente, come utente. È fornito così com'è, senza alcuna garanzia.
+> **Su questo progetto.** PenBridge è un progetto senza nessuna pretesa. È stato scritto interamente da un'intelligenza artificiale: io lo uso semplicemente, come utente. È fornito così com'è, senza alcuna garanzia.
 
 Usa il **Samsung Galaxy Tab S7 + S Pen** (o un altro tablet Android con penna attiva) come **tavoletta grafica per il PC**, con pressione, hover, inclinazione e tasto della penna.
 
