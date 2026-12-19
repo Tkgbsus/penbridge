@@ -60,3 +60,11 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.14.1")
 }
+
+// A change to the Go server must invalidate the cached integration test.
+tasks.withType<Test>().configureEach {
+    providers.environmentVariable("PENBRIDGE_SERVER_BIN").orNull?.let { server ->
+        inputs.file(server).withPropertyName("penBridgeServer")
+        environment("PENBRIDGE_SERVER_BIN", server)
+    }
+}

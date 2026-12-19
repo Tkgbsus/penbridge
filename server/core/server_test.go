@@ -121,7 +121,11 @@ func TestPairingAndPenOverUDP(t *testing.T) {
 	// Map to the second monitor (1920,0 2560x1440).
 	cfg, _ := json.Marshal(protocol.Config{Monitor: 1, Mode: "pen"})
 	protocol.WriteFrame(c, protocol.MsgConfig, cfg)
-	time.Sleep(50 * time.Millisecond)
+	// Wait for a control-channel round trip before sending UDP to monitor 2.
+	protocol.WriteFrame(c, protocol.MsgPing, nil)
+	if typ, _, err := protocol.ReadFrame(c); err != nil || typ != protocol.MsgPong {
+		t.Fatalf("config barrier: %d %v", typ, err)
+	}
 
 	u, err := net.Dial("udp", net.JoinHostPort(ip, itoa(port)))
 	if err != nil {

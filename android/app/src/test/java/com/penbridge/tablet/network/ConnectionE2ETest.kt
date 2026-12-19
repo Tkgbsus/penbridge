@@ -6,6 +6,8 @@ import com.penbridge.tablet.protocol.Proto
 import android.os.Looper
 import org.robolectric.RuntimeEnvironment
 import org.junit.After
+import org.junit.Rule
+import org.junit.rules.TemporaryFolder
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
@@ -31,6 +33,8 @@ import java.util.concurrent.CopyOnWriteArrayList
 @Config(sdk = [34])
 @LooperMode(LooperMode.Mode.PAUSED)
 class ConnectionE2ETest {
+    @get:Rule val home = TemporaryFolder()
+    private val connections = mutableListOf<Connection>()
     private var proc: Process? = null
     private val out = CopyOnWriteArrayList<String>()
     private val states = CopyOnWriteArrayList<String>()
@@ -38,7 +42,11 @@ class ConnectionE2ETest {
 
     @After
     fun tearDown() {
-        proc?.destroy()
+        connections.forEach { it.stop() }
+        proc?.let {
+            it.destroy()
+            if (!it.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) it.destroyForcibly()
+        }
     }
 
     private fun freePort(): Int = ServerSocket(0).use { it.localPort }
@@ -48,12 +56,14 @@ class ConnectionE2ETest {
         .flatMap { it.inetAddresses.toList() }
         .firstOrNull { it is Inet4Address }?.hostAddress
 
-    private fun startServer(port: Int, home: File) {
+    private fun startServer(port: Int, localOnly: Boolean = false) {
         val bin = System.getenv("PENBRIDGE_SERVER_BIN")
-        assumeTrue("PENBRIDGE_SERVER_BIN not set", bin != null && File(bin).canExecute())
-        val pb = ProcessBuilder(bin, "-dry-run", "-adb", "off", "-port", port.toString(), "-name", "E2E")
-        pb.environment()["XDG_CONFIG_HOME"] = home.absolutePath
-        pb.environment()["HOME"] = home.absolutePath
+        assumeTrue("PENBRIDGE_SERVER_BIN not set", bin != null)
+        assertTrue("Server is not executable: $bin", File(requireNotNull(bin)).canExecute())
+        val pb = ProcessBuilder(bin, "-dry-run", "-v", "-adb", "off", "-port", port.toString(), "-name", "E2E")
+        if (localOnly) pb.command().add("-local-only")
+        pb.environment()["XDG_CONFIG_HOME"] = home.root.absolutePath
+        pb.environment()["HOME"] = home.root.absolutePath
         pb.redirectErrorStream(true)
         val p = pb.start()
         proc = p
@@ -92,19 +102,23 @@ class ConnectionE2ETest {
         c.sendPen(pen(0, 65535, 65535, 0))
     }
 
+    private fun connect(ip: String, port: Int, prefs: Prefs) =
+        Connection(ip, port, "E2E", prefs, listener()).also {
+            connections.add(it)
+            it.start()
+        }
+
     @Test
-    fun pairOverLanThenDrawOverUdpAndUsb() {
+    fun pairAndReconnectOverLan() {
         val ip = lanIp()
         assumeTrue("no LAN address", ip != null)
         val port = freePort()
-        val home = File(System.getProperty("java.io.tmpdir"), "pb-e2e-${System.nanoTime()}").apply { mkdirs() }
-        startServer(port, home)
+        startServer(port)
         val pin = out.first { it.contains("PIN") }.substringAfter(":").trim().take(4)
         val prefs = Prefs(RuntimeEnvironment.getApplication())
 
         // 1) First contact over the LAN: the PC asks for the PIN.
-        var c = Connection(ip!!, port, "E2E", prefs, listener())
-        c.start(null)
+        val c = connect(ip!!, port, prefs)
         waitFor("PIN request") { states.any { it.startsWith("NEED_PIN") } }
 
         // 2) With the PIN: connected, monitors received, token stored.
@@ -117,7 +131,7 @@ class ConnectionE2ETest {
 
         // 3) Map to monitor 2 (1920,0 2560x1440) and draw a stroke over UDP.
         c.sendConfig(1, floatArrayOf(0f, 0f, 1f, 1f), "pen", "off")
-        Thread.sleep(100)
+        waitFor("monitor config applied before UDP") { out.any { it.contains("config: monitor=1") } }
         drawStroke(c)
         c.sendKey("ctrl+z", "tap")
         waitFor("pen down on monitor 2") { out.any { it.contains("contact=true") && it.contains("at (3200,720)") } }
@@ -127,11 +141,10 @@ class ConnectionE2ETest {
 
         // 4) Reconnect: the stored token is enough, no PIN.
         states.clear()
-        c = Connection(ip, port, "E2E", prefs, listener())
-        c.start(null)
+        val reconnected = connect(ip, port, prefs)
         waitFor("reconnected with token") { states.any { it.startsWith("CONNECTED") } }
         assertTrue(states.none { it.startsWith("NEED_PIN") })
-        c.stop()
+        reconnected.stop()
 
         // A second endpoint announcing the same name must not receive the token.
         ServerSocket(0).use { other ->
@@ -142,29 +155,35 @@ class ConnectionE2ETest {
                 other.accept().use { socket ->
                     socket.soTimeout = 3000
                     val input = java.io.DataInputStream(socket.getInputStream())
-                    val size = Integer.reverseBytes(input.readInt())
-                    assertEquals(Proto.MSG_HELLO, input.readUnsignedByte())
-                    val payload = ByteArray(size - 1)
-                    input.readFully(payload)
+                    val (kind, payload) = Proto.readFrame(input)
+                    assertEquals(Proto.MSG_HELLO, kind)
                     assertTrue(!org.json.JSONObject(String(payload)).has("token"))
                 }
             } finally {
                 second.stop()
             }
         }
+    }
 
-        // 5) USB path (adb reverse = loopback): TCP stream, no PIN needed.
-        states.clear()
-        out.clear()
-        c = Connection("127.0.0.1", port, "", prefs, listener())
-        c.start(null)
+    // Runs even on machines without a LAN interface.
+    @Test
+    fun drawAndRestartWithLocalOnlyServer() {
+        val port = freePort()
+        startServer(port, localOnly = true)
+        val prefs = Prefs(RuntimeEnvironment.getApplication())
+        val c = connect("127.0.0.1", port, prefs)
         waitFor("connected over loopback") { states.any { it.startsWith("CONNECTED") } }
         assertTrue("USB must use TCP", !c.usingUdp)
         c.sendConfig(0, floatArrayOf(0f, 0f, 1f, 1f), "pen", "off")
-        Thread.sleep(100)
         drawStroke(c)
         waitFor("pen down on monitor 1 via TCP") { out.any { it.contains("contact=true") && it.contains("at (960,540)") } }
         waitFor("pen left range via TCP") { out.any { it.contains("inRange=false") } }
+        states.clear()
+        c.start()
+        waitFor("same client restarted") { states.any { it.startsWith("CONNECTED") } }
+        c.sendKey("space", "down")
+        waitFor("new sender active") { out.any { it.contains("key [space] down=true") } }
         c.stop()
+        waitFor("key released on stop") { out.any { it.contains("key [space] down=false") } }
     }
 }
