@@ -36,7 +36,8 @@ type Server struct {
 	store *Store
 	log   *log.Logger
 
-	cmds chan func(inject.Injector)
+	cmds       chan func(inject.Injector)
+	injectDone chan struct{}
 
 	mu       sync.Mutex
 	active   *session
@@ -72,18 +73,18 @@ func New(cfg Config, inj inject.Injector, store *Store, logger *log.Logger) *Ser
 		logger = log.New(os.Stdout, "", log.LstdFlags)
 	}
 	return &Server{
-		cfg:      cfg,
-		inj:      inj,
-		store:    store,
-		log:      logger,
-		cmds:     make(chan func(inject.Injector), 4096),
-		pinFails: map[string]*pinFail{},
+		cfg:        cfg,
+		inj:        inj,
+		store:      store,
+		log:        logger,
+		cmds:       make(chan func(inject.Injector), 4096),
+		pinFails:   map[string]*pinFail{},
+		injectDone: make(chan struct{}),
 	}
 }
 
 // Start opens all sockets and starts serving in background goroutines.
 func (s *Server) Start() error {
-	go s.injectLoop()
 	var err error
 	s.tcpLn, err = net.Listen("tcp", fmt.Sprintf(":%d", s.cfg.Port))
 	if err != nil {
@@ -101,13 +102,16 @@ func (s *Server) Start() error {
 	} else {
 		go s.discoveryLoop()
 	}
+	go s.injectLoop()
 	go s.acceptLoop()
 	go s.udpLoop()
 	return nil
 }
 
 func (s *Server) Close() {
-	s.closed.Store(true)
+	if s.closed.Swap(true) {
+		return
+	}
 	if s.tcpLn != nil {
 		s.tcpLn.Close()
 	}
@@ -121,32 +125,31 @@ func (s *Server) Close() {
 	if s.active != nil {
 		s.active.close()
 	}
+	// Handshakes enqueue under s.mu. All active session producers are
+	// stopped by session.close before we close the queue.
+	close(s.cmds)
 	s.mu.Unlock()
-	done := make(chan struct{})
-	s.cmds <- func(inj inject.Injector) { inj.Close(); close(done) }
 	select {
-	case <-done:
+	case <-s.injectDone:
 	case <-time.After(2 * time.Second):
 	}
 }
 
-// injectLoop runs every OS injection call on one locked OS thread: the
-// Windows synthetic pointer device is used from the thread that created it,
-// and events can never be reordered.
+// Drain releases before destroying the devices, on the same thread as input.
 func (s *Server) injectLoop() {
 	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	defer close(s.injectDone)
 	for f := range s.cmds {
 		f(s.inj)
 	}
+	s.inj.Close()
 }
 
+// Apply backpressure to the network readers. Dropping an "up" event can
+// leave an OS key pressed even after the session is gone.
 func (s *Server) enqueue(f func(inject.Injector)) {
-	select {
-	case s.cmds <- f:
-	default:
-		// Should never happen (4096 slots); dropping beats blocking the network.
-		s.log.Printf("Avviso: coda di input piena, evento scartato")
-	}
+	s.cmds <- f
 }
 
 // ---- Discovery ----
@@ -233,9 +236,16 @@ func (ss *session) send(typ byte, v any) error {
 }
 
 func (ss *session) close() {
+	ss.releaseInputs()
+	ss.conn.Close()
+}
+
+// All input producers hold ss.mu until their commands are queued. This makes
+// the releases the last commands of this session, even during a handover.
+func (ss *session) releaseInputs() {
 	ss.mu.Lock()
+	defer ss.mu.Unlock()
 	if ss.closed {
-		ss.mu.Unlock()
 		return
 	}
 	ss.closed = true
@@ -243,8 +253,6 @@ func (ss *session) close() {
 	ss.heldKeys = map[string][]string{}
 	penWas, touchWas := ss.penInRange, ss.touchActive
 	ss.penInRange, ss.touchActive = false, false
-	ss.mu.Unlock()
-	ss.conn.Close()
 	// Never leave a button or key stuck down on the PC.
 	ss.srv.enqueue(func(inj inject.Injector) {
 		if penWas {
@@ -347,16 +355,32 @@ func (s *Server) handleConn(c net.Conn) {
 	}
 	// Ask the injection thread for the current monitor layout.
 	monCh := make(chan []protocol.Monitor, 1)
+	s.mu.Lock()
+	if s.closed.Load() {
+		s.mu.Unlock()
+		c.Close()
+		return
+	}
 	s.enqueue(func(inj inject.Injector) { monCh <- inj.Monitors() })
+	s.mu.Unlock()
 	select {
 	case ss.monitors = <-monCh:
 	case <-time.After(2 * time.Second):
-		ss.monitors = s.inj.Monitors()
+		reject("busy", "Il PC non risponde. Riprova tra poco.")
+		return
 	}
 	ss.applyConfig(protocol.Config{Monitor: 0})
 
 	s.mu.Lock()
+	if s.closed.Load() {
+		s.mu.Unlock()
+		c.Close()
+		return
+	}
 	old := s.active
+	if old != nil {
+		old.releaseInputs()
+	}
 	s.active = ss
 	s.mu.Unlock()
 	if old != nil {
@@ -474,8 +498,11 @@ func TargetRect(mons []protocol.Monitor, cfg protocol.Config) [4]float64 {
 
 func (ss *session) applyConfig(cfg protocol.Config) {
 	ss.mu.Lock()
+	defer ss.mu.Unlock()
+	if ss.closed {
+		return
+	}
 	ss.target = TargetRect(ss.monitors, cfg)
-	ss.mu.Unlock()
 	if cfg.Mode == "pen" || cfg.Mode == "mouse" {
 		mode := cfg.Mode
 		ss.srv.enqueue(func(inj inject.Injector) { inj.SetMode(mode) })
@@ -498,12 +525,11 @@ func (ss *session) handleStream(pkt []byte, viaUDP bool) {
 	}
 	now := time.Now()
 	ss.mu.Lock()
+	defer ss.mu.Unlock()
 	if ss.closed {
-		ss.mu.Unlock()
 		return
 	}
 	if ss.haveSeq && !protocol.SeqNewer(h.Seq, ss.lastSeq) {
-		ss.mu.Unlock()
 		ss.reordered.Add(1)
 		return // late duplicate / reordered UDP packet: a newer state was already applied
 	}
@@ -520,7 +546,6 @@ func (ss *session) handleStream(pkt []byte, viaUDP bool) {
 	switch h.Kind {
 	case protocol.KindPen:
 		if len(pens) == 0 {
-			ss.mu.Unlock()
 			return
 		}
 		states := make([]inject.PenState, len(pens))
@@ -540,7 +565,6 @@ func (ss *session) handleStream(pkt []byte, viaUDP bool) {
 		}
 		ss.lastPen = now
 		ss.penInRange = states[len(states)-1].InRange
-		ss.mu.Unlock()
 		ss.samples.Add(uint64(len(states)))
 		ss.packets.Add(1)
 		ss.srv.enqueue(func(inj inject.Injector) {
@@ -558,14 +582,11 @@ func (ss *session) handleStream(pkt []byte, viaUDP bool) {
 		}
 		ss.lastTouch = now
 		ss.touchActive = len(contacts) > 0
-		ss.mu.Unlock()
 		ss.srv.enqueue(func(inj inject.Injector) {
 			if err := inj.Touch(contacts); err != nil && ss.srv.cfg.Verbose {
 				ss.srv.log.Printf("touch: %v", err)
 			}
 		})
-	default:
-		ss.mu.Unlock()
 	}
 }
 
@@ -589,13 +610,13 @@ func (ss *session) watchdog(done chan struct{}) {
 			if liftTouch {
 				ss.touchActive = false
 			}
-			ss.mu.Unlock()
 			if liftPen {
 				ss.srv.enqueue(func(inj inject.Injector) { inj.Pen(inject.PenState{}) })
 			}
 			if liftTouch {
 				ss.srv.enqueue(func(inj inject.Injector) { inj.Touch(nil) })
 			}
+			ss.mu.Unlock()
 		}
 	}
 }
@@ -628,13 +649,16 @@ func (ss *session) handleKey(k protocol.Key) {
 	}
 	norm := strings.Join(keys, "+")
 	ss.mu.Lock()
+	defer ss.mu.Unlock()
+	if ss.closed {
+		return
+	}
 	switch k.Action {
 	case "down":
 		ss.heldKeys[norm] = keys
 	case "up":
 		delete(ss.heldKeys, norm)
 	}
-	ss.mu.Unlock()
 	ss.srv.enqueue(func(inj inject.Injector) {
 		var err error
 		switch k.Action {
@@ -654,6 +678,11 @@ func (ss *session) handleKey(k protocol.Key) {
 }
 
 func (ss *session) handleWheel(w protocol.Wheel) {
+	ss.mu.Lock()
+	defer ss.mu.Unlock()
+	if ss.closed {
+		return
+	}
 	var mods []string
 	if w.Mods&protocol.ModCtrl != 0 {
 		mods = append(mods, "ctrl")
@@ -697,7 +726,7 @@ func (s *Server) udpLoop() {
 			continue
 		}
 		// Only accept the stream from the address of the authenticated tablet.
-		if !ss.loopback && !addr.IP.Equal(ss.ip) {
+		if ss.loopback || !addr.IP.Equal(ss.ip) {
 			continue
 		}
 		pkt := make([]byte, n)
