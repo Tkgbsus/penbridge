@@ -155,12 +155,12 @@ class MainActivity : Activity() {
 
     private fun showGuide() {
         val msg = """
-            1. Sul PC avvia PenBridge-Server (Windows: doppio clic sul file .exe). Al primo avvio consenti l'accesso alle reti private nel firewall.
+            1. Sul PC avvia PenBridge-Server (Windows: doppio clic sul file .exe). Per il Wi-Fi consenti l'accesso solo su reti private fidate. PIN, token ed eventi viaggiano in chiaro.
 
             2. Collega il tablet:
-               • Wi-Fi: stessa rete del PC, poi tocca il PC nell'elenco e inserisci il PIN mostrato sul PC (solo la prima volta).
-               • USB (consigliato, latenza minima): attiva il debug USB sul tablet, collega il cavo e tocca "Collega via USB". Sul PC serve adb (vedi README).
-               • Solo cavo, senza installare nulla: attiva "Tethering USB" sul tablet; il PC comparirà nell'elenco. Se non compare, nel firewall di Windows consenti PenBridge anche sulle reti pubbliche.
+               • Wi-Fi: verifica l'indirizzo IP del PC prima di inserire il PIN. Se cambia indirizzo o porta, ripeti l'associazione.
+               • USB (consigliato, latenza minima): attiva il debug USB sul tablet, collega il cavo e tocca "Collega via USB". Sul PC serve adb. Con -local-only il server resta accessibile solo in locale.
+               • Solo cavo, senza installare nulla: attiva "Tethering USB" sul tablet; il PC comparirà nell'elenco. Se necessario, imposta come privata solo la rete del tuo tablet.
 
             3. Disegna! L'area chiara corrisponde allo schermo del PC, con le stesse proporzioni.
 
