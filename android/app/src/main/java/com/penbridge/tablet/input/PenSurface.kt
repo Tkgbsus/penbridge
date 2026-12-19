@@ -15,11 +15,8 @@ import android.os.SystemClock
 import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.View
-import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
-import kotlin.math.hypot
-import kotlin.math.ln
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
@@ -61,13 +58,8 @@ class PenSurface(context: Context) : View(context) {
     var curve = PressureCurve(1f, 0f, 1f, 0f)
     var hoverEnabled = true
     var sideButton = "barrel"
-    var fingerMode = "gestures"
     var ghostInk = true
     var showCursor = true
-    var twoFingerTap = "ctrl+z"
-    var threeFingerTap = "ctrl+shift+z"
-    var zoomMods = Proto.MOD_CTRL
-    var scrollSpeed = 1f
     /** Pen-as-eraser toggle from the shortcut panel. */
     var eraserToggle = false
     /** Ink fade time in ms; 0 keeps strokes until [clearInk]. */
@@ -139,7 +131,7 @@ class PenSurface(context: Context) : View(context) {
     private val leaveRunnable = Runnable { emitLeave() }
 
     private val density = resources.displayMetrics.density
-    private val palmPx = 24f * resources.displayMetrics.xdpi / 25.4f // contacts wider than ~24 mm
+    internal val fingers = FingerInput(resources.displayMetrics, active)
 
     init {
         isHapticFeedbackEnabled = false
@@ -164,8 +156,6 @@ class PenSurface(context: Context) : View(context) {
             systemGestureExclusionRects = listOf(Rect(0, top, edge, top + ex), Rect(w - edge, top, w, top + ex))
         }
     }
-
-    private fun isPen(tool: Int) = tool == MotionEvent.TOOL_TYPE_STYLUS || tool == MotionEvent.TOOL_TYPE_ERASER
 
     private fun noteDevice(e: MotionEvent) {
         if (e.deviceId != tiltCheckedDevice) {
@@ -242,7 +232,10 @@ class PenSurface(context: Context) : View(context) {
             }
         }
         if (penIndex >= 0) handlePenTouch(e, penIndex, action)
-        if (penIndex < 0 || e.pointerCount > 1) handleFingers(e, action)
+        if (penIndex < 0 || e.pointerCount > 1) {
+            val penNear = penInRange || SystemClock.uptimeMillis() - lastPenEventAt < 500
+            fingers.handle(e, penNear, sink)
+        }
         return true
     }
 
@@ -300,10 +293,8 @@ class PenSurface(context: Context) : View(context) {
             sx = fx.filter(x.toDouble(), tn).toFloat()
             sy = fy.filter(y.toDouble(), tn).toFloat()
         }
-        val aw = active.width().coerceAtLeast(1f)
-        val ah = active.height().coerceAtLeast(1f)
-        val u = (((sx - active.left) / aw).coerceIn(0f, 1f) * 65535f).roundToInt()
-        val v = (((sy - active.top) / ah).coerceIn(0f, 1f) * 65535f).roundToInt()
+        val u = active.normalizedX(sx)
+        val v = active.normalizedY(sy)
 
         var flags = 0
         if (inRange) flags = flags or Proto.PEN_IN_RANGE
@@ -389,140 +380,7 @@ class PenSurface(context: Context) : View(context) {
     /** Called when the activity goes away: make sure nothing stays pressed. */
     fun releaseAll() {
         emitLeave()
-        if (gesture.active && fingerMode == "touch") sink?.onTouch(emptyList())
-        gesture.reset()
-    }
-
-    // ================= Fingers =================
-
-    private class Gesture {
-        var active = false
-        var rejected = false
-        var startTime = 0L
-        var maxFingers = 0
-        var moved = false
-        var mode = 0 // 0 undecided, 1 scroll, 2 zoom
-        var count = 0
-        var startCx = 0f
-        var startCy = 0f
-        var startDist = 1f
-        var lastCx = 0f
-        var lastCy = 0f
-        var lastDist = 1f
-        var accX = 0f
-        var accY = 0f
-        var accZoom = 0f
-        var sentTouch = false
-
-        fun reset() {
-            active = false; rejected = false; maxFingers = 0; moved = false; mode = 0; count = 0
-            accX = 0f; accY = 0f; accZoom = 0f; sentTouch = false
-        }
-    }
-
-    private val gesture = Gesture()
-
-    private fun handleFingers(e: MotionEvent, action: Int) {
-        if (fingerMode == "off") return
-        val g = gesture
-        if (action == MotionEvent.ACTION_DOWN) {
-            g.reset()
-            g.active = true
-            g.startTime = e.eventTime
-        }
-        if (!g.active) return
-
-        // Collect finger pointers that are (still) down.
-        val lifting = if (action == MotionEvent.ACTION_POINTER_UP || action == MotionEvent.ACTION_UP) e.actionIndex else -1
-        val fingers = ArrayList<Int>(5)
-        var palm = false
-        for (i in 0 until e.pointerCount) {
-            if (isPen(e.getToolType(i))) continue
-            if (e.getTouchMajor(i) > palmPx) palm = true
-            if (i != lifting && action != MotionEvent.ACTION_CANCEL) fingers.add(i)
-        }
-        val canceledFlag = Build.VERSION.SDK_INT >= 33 && (e.flags and MotionEvent.FLAG_CANCELED) != 0
-        val penNear = penInRange || SystemClock.uptimeMillis() - lastPenEventAt < 500
-        if (!g.rejected && (palm || canceledFlag || penNear || action == MotionEvent.ACTION_CANCEL)) {
-            g.rejected = true
-            if (g.sentTouch) sink?.onTouch(emptyList())
-        }
-        val ended = action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL
-        if (g.rejected) {
-            if (ended) g.reset()
-            return
-        }
-        g.maxFingers = maxOf(g.maxFingers, fingers.size)
-
-        if (fingerMode == "touch") {
-            val pts = fingers.map { i ->
-                val u = (((e.getX(i) - active.left) / active.width().coerceAtLeast(1f)).coerceIn(0f, 1f) * 65535).roundToInt()
-                val v = (((e.getY(i) - active.top) / active.height().coerceAtLeast(1f)).coerceIn(0f, 1f) * 65535).roundToInt()
-                TouchPoint(e.getPointerId(i) % 10, u, v)
-            }
-            sink?.onTouch(pts)
-            g.sentTouch = pts.isNotEmpty()
-            if (ended) g.reset()
-            return
-        }
-
-        // ---- Gestures ----
-        if (fingers.size >= 2) {
-            val a = fingers[0]
-            val b = fingers[1]
-            val cx = (e.getX(a) + e.getX(b)) / 2
-            val cy = (e.getY(a) + e.getY(b)) / 2
-            val dist = hypot(e.getX(a) - e.getX(b), e.getY(a) - e.getY(b)).coerceAtLeast(1f)
-            if (fingers.size != g.count) {
-                // Finger added/removed: new baseline, no jump.
-                if (g.count < 2) {
-                    g.startCx = cx; g.startCy = cy; g.startDist = dist
-                }
-                g.lastCx = cx; g.lastCy = cy; g.lastDist = dist
-            } else {
-                val slop = 14 * density
-                if (hypot(cx - g.startCx, cy - g.startCy) > slop || abs(ln(dist / g.startDist)) > 0.08f) g.moved = true
-                if (g.mode == 0 && g.moved) {
-                    g.mode = if (abs(ln(dist / g.startDist)) > 0.12f &&
-                        abs(dist - g.startDist) > hypot(cx - g.startCx, cy - g.startCy)
-                    ) 2 else 1
-                }
-                if (g.mode == 1) {
-                    val k = 120f / (50f * density) * scrollSpeed
-                    g.accX += -(cx - g.lastCx) * k
-                    g.accY += (cy - g.lastCy) * k
-                    val sx = g.accX.toInt() / 20 * 20
-                    val sy = g.accY.toInt() / 20 * 20
-                    if (sx != 0 || sy != 0) {
-                        sink?.onWheel(sx, sy, 0)
-                        g.accX -= sx
-                        g.accY -= sy
-                    }
-                } else if (g.mode == 2) {
-                    g.accZoom += ln(dist / g.lastDist)
-                    val step = 0.14f
-                    while (g.accZoom >= step) {
-                        sink?.onWheel(0, 120, zoomMods); g.accZoom -= step
-                    }
-                    while (g.accZoom <= -step) {
-                        sink?.onWheel(0, -120, zoomMods); g.accZoom += step
-                    }
-                }
-                g.lastCx = cx; g.lastCy = cy; g.lastDist = dist
-            }
-        }
-        g.count = fingers.size
-
-        if (ended) {
-            val quick = e.eventTime - g.startTime < 300
-            if (quick && !g.moved && g.mode == 0) {
-                when (g.maxFingers) {
-                    2 -> if (twoFingerTap.isNotBlank()) sink?.onKey(twoFingerTap, "tap")
-                    3 -> if (threeFingerTap.isNotBlank()) sink?.onKey(threeFingerTap, "tap")
-                }
-            }
-            g.reset()
-        }
+        fingers.release(sink)
     }
 
     // ================= Drawing =================

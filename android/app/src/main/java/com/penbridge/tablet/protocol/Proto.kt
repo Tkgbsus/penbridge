@@ -115,6 +115,11 @@ object Proto {
     }
 }
 
+/** Events accepted by the sender. PenSample can be queued without a wrapper. */
+sealed interface Outgoing
+class ControlFrame(val type: Int, val payload: ByteArray) : Outgoing
+class TouchList(val points: List<TouchPoint>) : Outgoing
+
 /** One stylus sample, already normalized to the active area (0..65535). */
 class PenSample(
     @JvmField val flags: Int,
@@ -124,7 +129,7 @@ class PenSample(
     @JvmField val tiltX: Int,
     @JvmField val tiltY: Int,
     @JvmField val time: Int,
-) {
+) : Outgoing {
     val inRange get() = flags and Proto.PEN_IN_RANGE != 0
     val contact get() = flags and Proto.PEN_CONTACT != 0
 }

@@ -2,41 +2,27 @@ package com.penbridge.tablet.network
 
 import com.penbridge.tablet.BuildConfig
 import com.penbridge.tablet.Prefs
+import com.penbridge.tablet.protocol.ControlFrame
+import com.penbridge.tablet.protocol.TouchList
 import com.penbridge.tablet.protocol.Monitor
 import com.penbridge.tablet.protocol.PenSample
 import com.penbridge.tablet.protocol.Proto
 import com.penbridge.tablet.protocol.TouchPoint
 import android.os.Handler
 import android.os.Looper
-import android.os.Process
-import android.os.SystemClock
 import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.DataInputStream
 import java.io.IOException
-import java.io.OutputStream
-import java.net.DatagramPacket
+import java.net.InetAddress
 import java.net.DatagramSocket
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import java.util.concurrent.LinkedBlockingQueue
-import java.util.concurrent.TimeUnit
 
-/**
- * Connection to the PC server.
- *
- * Latency design:
- *  - every input event is handed to a dedicated high-priority sender thread
- *    through a blocking queue with non-blocking offers (the UI thread never touches the network);
- *  - pen samples go over UDP on Wi-Fi (no head-of-line blocking when a packet
- *    is lost: each packet carries the full pen state) with DSCP EF marking so
- *    Wi-Fi routers put them in the low-latency "voice" queue;
- *  - over USB (adb reverse) TCP with Nagle disabled is used;
- *  - while the pen is in range its state is repeated every 40 ms, so the PC
- *    can tell "pen held still" from "connection lost".
- */
+/** Owns connection retries, handshake and server messages. InputSender owns all
+ * post-handshake writes, buffering and state repetition for one session. */
 class Connection(
     private val host: String,
     private val port: Int,
@@ -64,58 +50,34 @@ class Connection(
         val capsTouch: Boolean,
     )
 
-    private class Frame(val type: Int, val payload: ByteArray)
-    private class TouchList(val points: List<TouchPoint>)
-
     private val main = Handler(Looper.getMainLooper())
-    private val queue = LinkedBlockingQueue<Any>()
+    @Volatile private var worker: Worker? = null
 
-    @Volatile private var running = false
-    /** Incremented by every start()/stop(): threads of an older generation exit quietly. */
-    @Volatile private var generation = 0
-    @Volatile private var socket: Socket? = null
-    @Volatile private var udp: DatagramSocket? = null
-    @Volatile private var session = 0
-    private var ioThread: Thread? = null
+    val usingUdp get() = worker?.sender?.usingUdp == true
+    val isUsb get() = isLoopback(host)
 
-    @Volatile var connected = false
-        private set
-    @Volatile var usingUdp = false
-        private set
-    @Volatile private var udpSent = 0L
-
-    val isUsb: Boolean get() = isLoopback(host)
-
+    /** start/stop and input submissions run on the UI thread. */
     fun start(pin: String? = null) {
         stop()
-        running = true
-        val g = ++generation
-        val t = Thread({ ioLoop(pin, g) }, "pb-io")
-        ioThread = t
-        t.start()
+        val next = Worker()
+        worker = next
+        next.start(pin)
     }
 
     fun stop() {
-        running = false
-        generation++
-        connected = false
-        try { socket?.close() } catch (_: Exception) {}
-        try { udp?.close() } catch (_: Exception) {}
-        socket = null
-        udp = null
-        ioThread?.interrupt()
-        ioThread = null
-        queue.clear()
+        val previous = worker
+        worker = null
+        previous?.stop()
     }
 
     // ---- API used by the UI thread (non-blocking) ----
 
     fun sendPen(s: PenSample) {
-        if (connected) queue.offer(s)
+        worker?.sender?.offer(s)
     }
 
     fun sendTouch(points: List<TouchPoint>) {
-        if (connected) queue.offer(TouchList(points))
+        worker?.sender?.offer(TouchList(points))
     }
 
     fun sendKey(keys: String, action: String) {
@@ -133,135 +95,153 @@ class Connection(
     }
 
     private fun sendFrame(type: Int, payload: ByteArray) {
-        if (connected) queue.offer(Frame(type, payload))
+        worker?.sender?.offer(ControlFrame(type, payload))
     }
 
-    // ---- Internals ----
+    // A worker belongs to a single start() call. A late exception from an old
+    // worker must never close or consume input from a replacement connection.
+    private inner class Worker {
+        @Volatile var sender: InputSender? = null
+            private set
+        @Volatile private var socket: Socket? = null
+        private lateinit var thread: Thread
+        private val active get() = worker === this
 
-    /** Posts to the main thread, dropping the callback if this connection was restarted/stopped meanwhile. */
-    private fun post(g: Int, f: () -> Unit) {
-        main.post { if (generation == g) f() }
-    }
+        fun start(pin: String?) {
+            thread = Thread({ connectLoop(pin) }, "pb-io")
+            thread.start()
+        }
 
-    private fun deviceName(): String = android.os.Build.MODEL ?: "Android"
+        fun stop() {
+            thread.interrupt()
+            runCatching { socket?.close() }
+        }
 
-    private fun ioLoop(initialPin: String?, g: Int) {
-        fun alive() = running && generation == g
-        var pin = initialPin
-        var backoff = 300L
-        while (alive()) {
-            post(g) { listener.onState(State.CONNECTING, "Connessione a ${serverName.ifEmpty { host }}…") }
-            var reason: String? = null
-            var sock: Socket? = null
-            var u: DatagramSocket? = null
-            var snd: Thread? = null
-            try {
-                sock = Socket()
-                sock.tcpNoDelay = true
-                try { sock.trafficClass = 0xB8 } catch (_: Exception) {}
-                socket = sock
-                sock.connect(InetSocketAddress(host, port), 3000)
-                sock.soTimeout = 15000
-                val out = sock.getOutputStream()
-                val inp = DataInputStream(BufferedInputStream(sock.getInputStream()))
+        private fun post(action: () -> Unit) {
+            main.post { if (active) action() }
+        }
 
-                val peer = sock.inetAddress
-                val ip = peer.hostAddress ?: throw IOException("Indirizzo del PC non disponibile")
-                val token = if (pin.isNullOrEmpty() && !peer.isLoopbackAddress) prefs.tokenFor(ip, port) else null
-                val hello = JSONObject()
-                    .put("v", Proto.VERSION)
-                    .put("device", deviceName())
-                    .put("id", prefs.deviceId)
-                    .put("app", BuildConfig.VERSION_NAME)
-                if (token != null) hello.put("token", token)
-                if (!pin.isNullOrEmpty()) hello.put("pin", pin)
-                out.write(Proto.frame(Proto.MSG_HELLO, hello.toString().toByteArray()))
-                out.flush()
-                pin = null // only sent once
-
-                val (type, payload) = Proto.readFrame(inp)
-                if (type == Proto.MSG_REJECT) {
-                    val j = JSONObject(String(payload))
-                    val r = j.optString("reason")
-                    val msg = j.optString("message", "Connessione rifiutata")
-                    post(g) { listener.onState(if (r == "pin") State.NEED_PIN else State.FAILED, msg) }
-                    running = false
-                    break
-                }
-                if (type != Proto.MSG_WELCOME) throw IOException("risposta inattesa")
-                if (!alive()) break
-                val reply = JSONObject(String(payload))
-                val w = parseWelcome(reply)
-                val newToken = reply.optString("token", "")
-                if (!peer.isLoopbackAddress && newToken.isNotEmpty()) prefs.setToken(ip, port, newToken)
-
-                val udpWanted = when (prefs.transport) {
-                    "tcp" -> false
-                    else -> !peer.isLoopbackAddress // adb reverse only forwards TCP
-                }
-                if (udpWanted) {
-                    u = DatagramSocket()
-                    try { u.trafficClass = 0xB8 } catch (_: Exception) {}
-                    u.connect(peer, w.udpPort)
-                    udp = u
-                }
-                session = w.session
-                usingUdp = udpWanted
-                udpSent = 0
-                queue.clear()
-                connected = true
-                backoff = 300L
-                post(g) {
-                    listener.onWelcome(w.welcome)
-                    listener.onState(State.CONNECTED, w.welcome.name)
-                }
-                snd = Thread({ senderLoop(out, u, w.session, g) }, "pb-send")
-                snd.start()
-
-                // Reader loop.
-                while (alive()) {
-                    val (t, p) = Proto.readFrame(inp)
-                    when (t) {
-                        Proto.MSG_PONG -> handlePong(p, g)
-                        Proto.MSG_INFO -> {
-                            val j = JSONObject(String(p))
-                            post(g) { listener.onInfo(j.optString("level"), j.optString("text")) }
+        private fun connectLoop(initialPin: String?) {
+            var pin = initialPin
+            var backoff = 300L
+            while (active) {
+                post { listener.onState(State.CONNECTING, "Connessione a ${serverName.ifEmpty { host }}…") }
+                try {
+                    Socket().use { tcp ->
+                        socket = tcp
+                        if (!active) return
+                        tcp.tcpNoDelay = true
+                        runCatching { tcp.trafficClass = 0xB8 }
+                        tcp.connect(InetSocketAddress(host, port), 3000)
+                        tcp.soTimeout = 15000
+                        if (!active) return
+                        val input = DataInputStream(BufferedInputStream(tcp.getInputStream()))
+                        val peer = tcp.inetAddress
+                        val ip = peer.hostAddress ?: throw IOException("Indirizzo del PC non disponibile")
+                        val token = if (pin.isNullOrEmpty() && !peer.isLoopbackAddress) prefs.tokenFor(ip, port) else null
+                        tcp.getOutputStream().write(hello(pin, token))
+                        pin = null
+                        val (type, payload) = Proto.readFrame(input)
+                        if (!active) return
+                        val reply = JSONObject(String(payload))
+                        if (type == Proto.MSG_REJECT) {
+                            val state = if (reply.optString("reason") == "pin") State.NEED_PIN else State.FAILED
+                            post { listener.onState(state, reply.optString("message", "Connessione rifiutata")) }
+                            return
                         }
-                        Proto.MSG_BYE -> {
-                            val txt = try { JSONObject(String(p)).optString("text") } catch (_: Exception) { "" }
-                            reason = txt.ifEmpty { "Il PC ha chiuso la connessione" }
-                            running = false
-                            break
+                        if (type != Proto.MSG_WELCOME) throw IOException("Risposta inattesa")
+                        val welcome = parseWelcome(reply)
+                        val newToken = reply.optString("token", "")
+                        if (!peer.isLoopbackAddress && newToken.isNotEmpty()) prefs.setToken(ip, port, newToken)
+
+                        val udp = openUdp(peer, reply.optInt("udpPort", port))
+                        val output = InputSender(tcp, udp, welcome.session, ::fallback)
+                        sender = output
+                        backoff = 300L
+                        post {
+                            if (sender === output) {
+                                listener.onWelcome(welcome)
+                                listener.onState(State.CONNECTED, welcome.name)
+                            }
                         }
+                        output.start()
+                        readMessages(input, output)
+                        return // explicit Bye, do not reconnect
+                    }
+                } catch (e: Exception) {
+                    if (!active) return
+                    val reason = friendlyError(e)
+                    post { listener.onState(State.DISCONNECTED, "$reason — riprovo…") }
+                } finally {
+                    sender?.stop()
+                    sender = null
+                    socket = null
+                }
+                try {
+                    Thread.sleep(backoff)
+                } catch (_: InterruptedException) {
+                    return
+                }
+                backoff = (backoff * 2).coerceAtMost(3000L)
+            }
+        }
+
+        private fun fallback() {
+            post { listener.onInfo("warn", "UDP non disponibile, passo a TCP.") }
+        }
+
+        private fun openUdp(peer: InetAddress, udpPort: Int): DatagramSocket? {
+            if (peer.isLoopbackAddress || prefs.transport == "tcp" || udpPort == 0) return null
+            var socket: DatagramSocket? = null
+            return try {
+                val datagram = DatagramSocket()
+                socket = datagram
+                runCatching { datagram.trafficClass = 0xB8 }
+                datagram.connect(peer, udpPort)
+                datagram
+            } catch (_: Exception) {
+                socket?.close()
+                fallback()
+                null
+            }
+        }
+
+        private fun readMessages(input: DataInputStream, output: InputSender) {
+            while (active) {
+                val (type, payload) = Proto.readFrame(input)
+                when (type) {
+                    Proto.MSG_PONG -> if (payload.size >= 8) {
+                        val bb = ByteBuffer.wrap(payload).order(ByteOrder.LITTLE_ENDIAN)
+                        val rtt = (System.nanoTime() - bb.long) / 1e6f
+                        post { listener.onLatency(rtt) }
+                        if (bb.remaining() >= 8) output.acknowledgeUdp(bb.long)
+                    }
+                    Proto.MSG_INFO -> {
+                        val info = JSONObject(String(payload))
+                        post { listener.onInfo(info.optString("level"), info.optString("text")) }
+                    }
+                    Proto.MSG_BYE -> {
+                        val text = runCatching { JSONObject(String(payload)).optString("text") }.getOrNull()
+                        post { listener.onState(State.FAILED, text.orEmpty().ifEmpty { "Il PC ha chiuso la connessione" }) }
+                        return
                     }
                 }
-            } catch (e: Exception) {
-                if (alive()) reason = friendlyError(e)
-            } finally {
-                if (generation == g) connected = false
-                try { sock?.close() } catch (_: Exception) {}
-                try { u?.close() } catch (_: Exception) {}
-                snd?.interrupt()
-                try { snd?.join(200) } catch (_: InterruptedException) {}
             }
-            val why = reason
-            if (!alive()) {
-                if (why != null) post(g) { listener.onState(State.FAILED, why) }
-                break
-            }
-            post(g) { listener.onState(State.DISCONNECTED, (why ?: "Connessione persa") + " — riprovo…") }
-            try {
-                Thread.sleep(backoff)
-            } catch (_: InterruptedException) {
-                break
-            }
-            backoff = (backoff * 2).coerceAtMost(3000L)
         }
     }
 
-    private class ParsedWelcome(val welcome: Welcome, val session: Int, val udpPort: Int)
+    private fun hello(pin: String?, token: String?): ByteArray {
+        val message = JSONObject()
+            .put("v", Proto.VERSION)
+            .put("device", android.os.Build.MODEL ?: "Android")
+            .put("id", prefs.deviceId)
+            .put("app", BuildConfig.VERSION_NAME)
+        if (token != null) message.put("token", token)
+        if (!pin.isNullOrEmpty()) message.put("pin", pin)
+        return Proto.frame(Proto.MSG_HELLO, message.toString().toByteArray())
+    }
 
-    private fun parseWelcome(j: JSONObject): ParsedWelcome {
+    private fun parseWelcome(j: JSONObject): Welcome {
         val mons = ArrayList<Monitor>()
         val a = j.optJSONArray("monitors")
         if (a != null) for (i in 0 until a.length()) mons.add(Monitor.fromJson(a.getJSONObject(i)))
@@ -272,107 +252,10 @@ class Connection(
         mons.forEach { ma.put(it.toJson()) }
         prefs.lastMonitorsJson = ma.toString()
         val session = j.getLong("session").toInt()
-        val w = Welcome(
+        return Welcome(
             session, name, j.optString("os"), j.optString("backend"), mons,
             caps.optBoolean("pen", true), caps.optBoolean("touch", false),
         )
-        return ParsedWelcome(w, session, j.optInt("udpPort", port))
-    }
-
-    private fun handlePong(p: ByteArray, g: Int) {
-        if (p.size < 8) return
-        val bb = ByteBuffer.wrap(p).order(ByteOrder.LITTLE_ENDIAN)
-        val sent = bb.long
-        val rtt = (System.nanoTime() - sent) / 1e6f
-        post(g) { listener.onLatency(rtt) }
-        // The server appends how many UDP packets it accepted. If we sent
-        // plenty and none arrived, a firewall is blocking UDP: switch to TCP.
-        if (p.size >= 16 && usingUdp) {
-            val serverUdp = bb.long
-            if (serverUdp == 0L && udpSent >= 30) {
-                usingUdp = false
-                post(g) { listener.onInfo("warn", "UDP bloccato (firewall?): passo a TCP. Funziona lo stesso.") }
-            }
-        }
-    }
-
-    private fun senderLoop(out: OutputStream, udp: DatagramSocket?, session: Int, g: Int) {
-        try {
-            Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_DISPLAY)
-        } catch (_: Exception) {
-        }
-        val batch = ArrayList<PenSample>(Proto.MAX_PEN_SAMPLES)
-        var lastPen: PenSample? = null
-        var lastPenSent = 0L
-        var lastTouch: List<TouchPoint> = emptyList()
-        var lastTouchSent = 0L
-        var lastPing = 0L
-        var seq = 0
-
-        fun sendStream(bytes: ByteArray) {
-            val u = udp
-            if (usingUdp && u != null) {
-                u.send(DatagramPacket(bytes, bytes.size))
-                udpSent++
-            } else {
-                out.write(Proto.frame(Proto.MSG_STREAM, bytes))
-            }
-        }
-
-        fun flushPen(now: Long) {
-            if (batch.isEmpty()) return
-            sendStream(Proto.penPacket(session, ++seq, batch))
-            lastPen = batch[batch.size - 1]
-            lastPenSent = now
-            batch.clear()
-        }
-
-        try {
-            while (generation == g && connected && !Thread.currentThread().isInterrupted) {
-                var item: Any? = queue.poll(20, TimeUnit.MILLISECONDS)
-                val now = SystemClock.uptimeMillis()
-                var drained = 0
-                while (item != null) {
-                    when (item) {
-                        is PenSample -> {
-                            batch.add(item)
-                            if (batch.size >= Proto.MAX_PEN_SAMPLES) flushPen(now)
-                        }
-                        is TouchList -> {
-                            flushPen(now)
-                            sendStream(Proto.touchPacket(session, ++seq, item.points))
-                            lastTouch = item.points
-                            lastTouchSent = now
-                        }
-                        is Frame -> {
-                            flushPen(now)
-                            out.write(Proto.frame(item.type, item.payload))
-                        }
-                    }
-                    if (++drained >= 256) break
-                    item = queue.poll()
-                }
-                flushPen(now)
-                val lp = lastPen
-                if (lp != null && lp.inRange && now - lastPenSent >= 40) {
-                    batch.add(lp)
-                    flushPen(now)
-                }
-                if (lastTouch.isNotEmpty() && now - lastTouchSent >= 100) {
-                    sendStream(Proto.touchPacket(session, ++seq, lastTouch))
-                    lastTouchSent = now
-                }
-                if (now - lastPing >= 1000) {
-                    val p = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putLong(System.nanoTime()).array()
-                    out.write(Proto.frame(Proto.MSG_PING, p))
-                    lastPing = now
-                }
-            }
-        } catch (_: InterruptedException) {
-        } catch (_: Exception) {
-            // Closing our socket makes the reader thread notice and reconnect.
-            if (generation == g) try { socket?.close() } catch (_: Exception) {}
-        }
     }
 
     private fun friendlyError(e: Exception): String = when (e) {
