@@ -17,7 +17,7 @@ import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.time.Duration
-import java.util.Collections
+import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * End-to-end: the app's real Connection/Proto code against the real Go server
@@ -29,8 +29,8 @@ import java.util.Collections
 @LooperMode(LooperMode.Mode.PAUSED)
 class ConnectionE2ETest {
     private var proc: Process? = null
-    private val out = Collections.synchronizedList(ArrayList<String>())
-    private val states = Collections.synchronizedList(ArrayList<String>())
+    private val out = CopyOnWriteArrayList<String>()
+    private val states = CopyOnWriteArrayList<String>()
     private var welcome: Connection.Welcome? = null
 
     @After
@@ -109,7 +109,7 @@ class ConnectionE2ETest {
         waitFor("connected") { states.any { it.startsWith("CONNECTED") } }
         assertEquals(2, welcome!!.monitors.size)
         assertEquals("dry-run", welcome!!.backend)
-        assertTrue(prefs.tokenFor("E2E") != null)
+        assertTrue(prefs.tokenFor(ip, port) != null)
         assertTrue("LAN should use UDP", c.usingUdp)
 
         // 3) Map to monitor 2 (1920,0 2560x1440) and draw a stroke over UDP.
@@ -129,6 +129,26 @@ class ConnectionE2ETest {
         waitFor("reconnected with token") { states.any { it.startsWith("CONNECTED") } }
         assertTrue(states.none { it.startsWith("NEED_PIN") })
         c.stop()
+
+        // A second endpoint announcing the same name must not receive the token.
+        ServerSocket(0).use { other ->
+            other.soTimeout = 3000
+            val second = Connection(ip, other.localPort, "E2E", prefs, listener())
+            second.start()
+            try {
+                other.accept().use { socket ->
+                    socket.soTimeout = 3000
+                    val input = java.io.DataInputStream(socket.getInputStream())
+                    val size = Integer.reverseBytes(input.readInt())
+                    assertEquals(Proto.MSG_HELLO, input.readUnsignedByte())
+                    val payload = ByteArray(size - 1)
+                    input.readFully(payload)
+                    assertTrue(!org.json.JSONObject(String(payload)).has("token"))
+                }
+            } finally {
+                second.stop()
+            }
+        }
 
         // 5) USB path (adb reverse = loopback): TCP stream, no PIN needed.
         states.clear()
