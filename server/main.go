@@ -71,6 +71,7 @@ func main() {
 		}
 	}
 
+	monitors := inj.Monitors()
 	srv := core.New(core.Config{Port: *port, Name: *name, RequirePIN: !*noPIN, Verbose: *verbose}, inj, store, logger)
 	if err := srv.Start(); err != nil {
 		fail("%v", err)
@@ -91,7 +92,7 @@ func main() {
 	if !*noPIN {
 		fmt.Printf(" PIN          : %s   (richiesto solo la prima volta, via Wi-Fi)\n", store.CurrentPIN())
 	}
-	for i, m := range inj.Monitors() {
+	for i, m := range monitors {
 		p := ""
 		if m.Primary {
 			p = " (principale)"
